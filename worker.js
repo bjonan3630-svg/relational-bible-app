@@ -177,7 +177,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader (Lightweight targeted queries)
+    // 1. Parallel 3-Column Verse Reader
     if (url.pathname === '/api/parallel') {
       const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
       const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
@@ -207,7 +207,6 @@ export default {
           (book.test === 'OT' ? 'Septuagint (LXX) chapter numbering differs for this verse.' : 'Greek text unavailable.');
         const hebrewText = cleanBiblicalText(rawHebrew) || 'Hebrew text unavailable for this verse.';
 
-        // Load lightweight lemma index (only strongs_id + language + lemma) to avoid memory spikes
         let dbIndex = [];
         if (sql) {
           dbIndex = await sql`SELECT strongs_id, language, lemma FROM lexicon_roots`;
@@ -297,6 +296,7 @@ export default {
             return { word: rawW, cleanWord: cleanW, strongsId };
           });
         };
+
         const kjvTagged = [];
         if (rawKjvStrongs) {
           const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
@@ -318,7 +318,6 @@ export default {
         const greekTokensRaw = extractCleanTokens(greekText, 'G');
         const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
 
-        // Fetch full details & glosses ONLY for the Strong's IDs appearing in this specific verse (~15 rows!)
         const verseIds = [
           ...new Set([
             ...greekTokensRaw.map(t => t.strongsId),
@@ -440,61 +439,7 @@ export default {
         });
       }
     }
-
-    // 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser (Loads ONLY 30 rows per page!)
-    if (url.pathname === '/api/lexicon') {
-      const lang = url.searchParams.get('lang') || 'Greek';
-      const letter = (url.searchParams.get('letter') || '').trim();
-      const q = (url.searchParams.get('q') || '').trim();
-      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
-      const pageSize = Math.min(60, Math.max(1, parseInt(url.searchParams.get('pageSize') || '30', 10)));
-
-      try {
-        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-        if (!sql) {
-          return new Response(JSON.stringify({ entries: [], totalEntries: 0, page: 1, pageSize, totalPages: 1 }), {
-            headers: { 'Content-Type': 'application/json' }
-          });
-        }
-
-        let matchingIds = [];
-        if (q) {
-          const pattern = `%${q}%`;
-          const rows = await sql`
-            SELECT strongs_id FROM lexicon_roots
-            WHERE language = ${lang}
-              AND (
-                strongs_id ILIKE ${pattern}
-                OR transliteration ILIKE ${pattern}
-                OR core_meaning ILIKE ${pattern}
-                OR lemma ILIKE ${pattern}
-              )
-            ORDER BY CAST(NULLIF(REGEXP_REPLACE(strongs_id, '[^0-9]', '', 'g'), '') AS INTEGER) ASC
-          `;
-          matchingIds = rows.map(r => r.strongs_id);
-        } else {
-          // Fetch ONLY strongs_id and lemma (tiny lightweight index) to filter by alphabet letter
-          const indexRows = await sql`
-            SELECT strongs_id, lemma FROM lexicon_roots
-            WHERE language = ${lang}
-            ORDER BY CAST(NULLIF(REGEXP_REPLACE(strongs_id, '[^0-9]', '', 'g'), '') AS INTEGER) ASC
-          `;
-          if (letter) {
-            if (lang === 'Greek') {
-              const target = normalizeGreek(letter);
-              matchingIds = indexRows
-                .filter(r => normalizeGreek(r.lemma).replace(/^[^α-ω]+/, '').startsWith(target))
-                .map(r => r.strongs_id);
-            } else {
-              const target = stripHebrewPoints(letter);
-              matchingIds = indexRows
-                .filter(r => stripHebrewPoints(r.lemma).replace(/^[^\u05D0-\u05EA]+/, '').startsWith(target))
-                .map(r => r.strongs_id);
-            }
-          } else {
-            matchingIds = indexRows.map(r => r.strongs_id);
-          }
-        }// 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser
+    // 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser
     if (url.pathname === '/api/lexicon') {
       const lang = url.searchParams.get('lang') || 'Greek';
       const letter = (url.searchParams.get('letter') || '').trim();
@@ -625,7 +570,7 @@ export default {
         });
       }
     }
-  }
+
     // 3. Exact All-66-Books Strong's Concordance & Multi-Version Occurrence Finder
     if (url.pathname === '/api/occurrences') {
       const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
@@ -773,7 +718,6 @@ export default {
       try {
         const sql = neon(env.DATABASE_URL);
 
-        // Instant SQL clean & normalize for Hebrew entries so Hebrew never stalls
         if (lang === 'Hebrew') {
           await sql`
             UPDATE gloss_fanout
