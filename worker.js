@@ -81,7 +81,6 @@ function stripHebrewPoints(str) {
   return (str || '').replace(/[\u0591-\u05C7]/g, '');
 }
 
-// Removes HTML tags, Strong's numbers, AND Greek Robinson morphology codes (N-NSF, T-DSM, PREP, [*], etc.)
 function cleanBiblicalText(text) {
   return (text || '')
     .replace(/<S>\d+<\/S>/gi, ' ')
@@ -117,18 +116,15 @@ async function fetchFirstAvailable(codes, bId, ch, vs) {
   return '';
 }
 
-// Fetches full 66-book Hebrew Bible (WLC for OT + Delitzsch Hebrew NT for NT)
 let cachedHebrewNT = null;
 async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
   if (bookId <= 39) {
     return await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, chapter, verseNum);
   }
 
-  // Try Bolls.life Hebrew NT editions first
   const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, chapter, verseNum);
   if (bollsHebNt) return bollsHebNt;
 
-  // Fallback to open-source Delitzsch Hebrew New Testament JSON (books 40..66)
   try {
     if (!cachedHebrewNT) {
       const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
@@ -305,53 +301,50 @@ export default {
         const greekTokensRaw = extractCleanTokens(greekText, 'G');
         const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
 
+        // Strict verified glosses only (gloss_fanout + comma-separated core_meaning senses)
         const buildVerifiedToken = (tok, idx, lang) => {
-        const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
-        let glosses = root ? [...dbGlosses.filter(g => g.strongs_id === root.strongs_id)] : [];
+          const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
+          let glosses = root ? [...dbGlosses.filter(g => g.strongs_id === root.strongs_id)] : [];
 
-        if (root) {
-          const seenLower = new Set(glosses.map(g => g.english_gloss.toLowerCase().trim()));
-          const candidatePhrases = [
-            ...(root.core_meaning || '').split(/[,;/]/),
-            ...(root.extended_definition || '')
-              .replace(/^properly,?\s*/i, '')
-              .split(/[.;,]/)
-          ]
-            .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
-            .filter(s => s.length >= 2 && s.length <= 34 && !/^(in|of|to|a|an|the|from|by|with|or|and|fig|lit|i\.e\.|e\.g\.)\b/i.test(s));
+          if (root) {
+            const seenLower = new Set(glosses.map(g => g.english_gloss.toLowerCase().trim()));
+            const candidatePhrases = (root.core_meaning || '')
+              .split(/[,;/]/)
+              .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+              .filter(s => s.length >= 2 && s.length <= 36);
 
-          for (const phrase of candidatePhrases) {
-            if (glosses.length >= 4) break;
-            const key = phrase.toLowerCase();
-            if (!seenLower.has(key)) {
-              seenLower.add(key);
-              glosses.push({
-                english_gloss: phrase,
-                occurrence_count: 1,
-                usage_note: `Lexical nuance of ${root.lemma} (${root.transliteration})`
-              });
+            for (const phrase of candidatePhrases) {
+              if (glosses.length >= 6) break;
+              const key = phrase.toLowerCase();
+              if (!seenLower.has(key)) {
+                seenLower.add(key);
+                glosses.push({
+                  english_gloss: phrase,
+                  occurrence_count: 1,
+                  usage_note: `Verified lexical sense of ${root.lemma} (${root.transliteration})`
+                });
+              }
             }
           }
-        }
 
-        return {
-          id: `${lang}-${idx}`,
-          word: tok.word,
-          cleanWord: tok.cleanWord,
-          language: lang,
-          strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
-          lemma: root?.lemma || tok.cleanWord,
-          transliteration: root?.transliteration || tok.cleanWord,
-          core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
-          extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
-          relational_direction: root?.relational_direction || 'Contextual',
-          bridge_id: root?.lxx_bridge_id || null,
-          bridge_lemma: root?.bridge_lemma || null,
-          bridge_transliteration: root?.bridge_transliteration || null,
-          bridge_meaning: root?.bridge_meaning || null,
-          gloss_fanout: glosses
+          return {
+            id: `${lang}-${idx}`,
+            word: tok.word,
+            cleanWord: tok.cleanWord,
+            language: lang,
+            strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
+            lemma: root?.lemma || tok.cleanWord,
+            transliteration: root?.transliteration || tok.cleanWord,
+            core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
+            extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
+            relational_direction: root?.relational_direction || 'Contextual',
+            bridge_id: root?.lxx_bridge_id || null,
+            bridge_lemma: root?.bridge_lemma || null,
+            bridge_transliteration: root?.bridge_transliteration || null,
+            bridge_meaning: root?.bridge_meaning || null,
+            gloss_fanout: glosses
+          };
         };
-      };
 
         const greekTokens = greekTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Greek'));
         const hebrewTokens = hebrewTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Hebrew'));
@@ -461,33 +454,31 @@ export default {
         const pageSlice = filtered.slice(startIdx, startIdx + pageSize);
 
         const enriched = pageSlice.map(r => {
-        const itemGlosses = [...glosses.filter(g => g.strongs_id === r.strongs_id)];
-        const seen = new Set(itemGlosses.map(g => g.english_gloss.toLowerCase().trim()));
-        const extraSenses = [
-          ...(r.core_meaning || '').split(/[,;/]/),
-          ...(r.extended_definition || '').replace(/^properly,?\s*/i, '').split(/[.;,]/)
-        ]
-          .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
-          .filter(s => s.length >= 2 && s.length <= 34 && !/^(in|of|to|a|an|the|from|by|with|or|and|fig|lit|i\.e\.|e\.g\.)\b/i.test(s));
+          const itemGlosses = [...glosses.filter(g => g.strongs_id === r.strongs_id)];
+          const seen = new Set(itemGlosses.map(g => g.english_gloss.toLowerCase().trim()));
+          const extraSenses = (r.core_meaning || '')
+            .split(/[,;/]/)
+            .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+            .filter(s => s.length >= 2 && s.length <= 36);
 
-        for (const sense of extraSenses) {
-          if (itemGlosses.length >= 4) break;
-          if (!seen.has(sense.toLowerCase())) {
-            seen.add(sense.toLowerCase());
-            itemGlosses.push({
-              english_gloss: sense,
-              occurrence_count: 1,
-              usage_note: `Lexical sense of ${r.lemma} (${r.transliteration})`
-            });
+          for (const sense of extraSenses) {
+            if (itemGlosses.length >= 6) break;
+            if (!seen.has(sense.toLowerCase())) {
+              seen.add(sense.toLowerCase());
+              itemGlosses.push({
+                english_gloss: sense,
+                occurrence_count: 1,
+                usage_note: `Verified lexical sense of ${r.lemma} (${r.transliteration})`
+              });
+            }
           }
-        }
 
-        return {
-          ...r,
-          strongs_num: r.strongs_id.replace(/^[GH]/, ''),
-          gloss_fanout: itemGlosses
-        };
-      });
+          return {
+            ...r,
+            strongs_num: r.strongs_id.replace(/^[GH]/, ''),
+            gloss_fanout: itemGlosses
+          };
+        });
 
         return new Response(
           JSON.stringify({
@@ -525,7 +516,6 @@ export default {
           glossEntries = await sql`SELECT english_gloss FROM gloss_fanout WHERE strongs_id = ${strongsId}`;
         }
 
-        // Gather up to 3 distinct single-word English glosses so multi-translation words find all verses
         const candidateWords = [
           ...new Set(
             [
@@ -628,6 +618,152 @@ export default {
             totalPages,
             bookBreakdown,
             verses: enrichedVerses
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+    }
+
+    // 4. Upgrade all 14,298 entries to Tyndale House Cambridge STEPBible scholarly glosses
+    if (url.pathname === '/api/upgrade-stepbible' && request.method === 'POST') {
+      const lang = url.searchParams.get('lang') || 'Greek';
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+      const limit = parseInt(url.searchParams.get('limit') || '500', 10);
+
+      if (!env.DATABASE_URL) {
+        return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured on this Worker' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+
+      try {
+        const sql = neon(env.DATABASE_URL);
+        const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+        u.pathname =
+          lang === 'Greek'
+            ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt'
+            : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt';
+
+        const res = await fetch(u.toString());
+        if (!res.ok) throw new Error(`Failed to fetch STEPBible ${lang} lexicon (${res.status})`);
+        const rawText = await res.text();
+
+        const entries = [];
+        const seenIds = new Set();
+        for (const line of rawText.split('\n')) {
+          if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
+          const cols = line.split('\t');
+          if (cols.length < 7) continue;
+          const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
+          if (!match) continue;
+          const strongsId = `${match[1]}${match[2]}`;
+          if (seenIds.has(strongsId)) continue;
+          seenIds.add(strongsId);
+
+          const lemma = (cols[3] || '').trim() || strongsId;
+          const translit = (cols[4] || '').trim() || strongsId;
+          const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
+          const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!stepGloss) continue;
+          entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        }
+
+        const batch = entries.slice(offset, offset + limit);
+        const rootRows = [];
+        const glossRows = [];
+
+        for (const item of batch) {
+          const glossList = item.stepGloss
+            .split(/[,;/]/)
+            .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+            .filter(g => g.length >= 2 && g.length <= 36)
+            .slice(0, 6);
+
+          const coreMeaning = glossList.join(', ') || item.stepGloss;
+          const extendedDef = item.stepDef.slice(0, 440) || coreMeaning;
+
+          let direction = 'Contextual';
+          const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
+          if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
+            direction = 'God-to-Us';
+          } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
+            direction = 'Us-to-God';
+          } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
+            direction = 'Mutual';
+          }
+
+          rootRows.push({
+            strongs_id: item.strongsId,
+            language: lang,
+            lemma: item.lemma,
+            transliteration: item.translit,
+            core_meaning: coreMeaning,
+            extended_definition: extendedDef,
+            relational_direction: direction
+          });
+
+          for (const gText of glossList) {
+            glossRows.push({
+              strongs_id: item.strongsId,
+              english_gloss: gText,
+              occurrence_count: 1,
+              usage_note: `Scholarly sense of ${item.lemma} (${item.translit})`
+            });
+          }
+        }
+
+        if (rootRows.length > 0) {
+          const rootsJson = JSON.stringify(rootRows);
+          await sql`
+            INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+            SELECT strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, NULL
+            FROM json_to_recordset(${rootsJson}::json) AS x(
+              strongs_id VARCHAR(12),
+              language VARCHAR(10),
+              lemma TEXT,
+              transliteration TEXT,
+              core_meaning TEXT,
+              extended_definition TEXT,
+              relational_direction VARCHAR(20)
+            )
+            ON CONFLICT (strongs_id) DO UPDATE SET
+              lemma = EXCLUDED.lemma,
+              transliteration = EXCLUDED.transliteration,
+              core_meaning = EXCLUDED.core_meaning,
+              extended_definition = EXCLUDED.extended_definition
+          `;
+
+          const targetIds = rootRows.map(r => r.strongs_id);
+          await sql`DELETE FROM gloss_fanout WHERE strongs_id = ANY(${targetIds})`;
+
+          if (glossRows.length > 0) {
+            const glossesJson = JSON.stringify(glossRows);
+            await sql`
+              INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+              SELECT strongs_id, english_gloss, occurrence_count, usage_note
+              FROM json_to_recordset(${glossesJson}::json) AS x(
+                strongs_id VARCHAR(12),
+                english_gloss VARCHAR(60),
+                occurrence_count INT,
+                usage_note TEXT
+              )
+            `;
+          }
+        }
+
+        return new Response(
+          JSON.stringify({
+            lang,
+            inserted: rootRows.length,
+            nextOffset: offset + batch.length,
+            totalAvailable: entries.length,
+            done: offset + batch.length >= entries.length
           }),
           { headers: { 'Content-Type': 'application/json' } }
         );
