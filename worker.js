@@ -81,16 +81,11 @@ function resolveReference(raw) {
   if (!book) return null;
   const chapter = parseInt(match[2], 10);
   const verse = parseInt(match[3], 10);
-  return {
-    book,
-    chapter,
-    verse,
-    verseId: `${book.code}-${chapter}-${verse}`
-  };
+  return { book, chapter, verse, verseId: `${book.code}-${chapter}-${verse}` };
 }
 
 function stripHtml(text) {
-  return (text || '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+  return (text || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 async function fetchBollsVerse(translation, bookId, chapter, verseNum) {
@@ -107,17 +102,62 @@ async function fetchBollsVerse(translation, bookId, chapter, verseNum) {
   }
 }
 
+// Fetch live Strong's dictionary entry from Bolls.life if not in Neon yet
+async function fetchStrongsEntry(strongsId) {
+  try {
+    const u = new URL('https://bolls.life');
+    u.pathname = '/dictionary-definition/BDBT/' + strongsId + '/';
+    const res = await fetch(u.toString());
+    if (!res.ok) return null;
+    const data = await res.json();
+    const item = Array.isArray(data) ? data[0] : data;
+    if (!item || !item.definition) return null;
+    const cleanDef = stripHtml(item.definition);
+    const shortGlosses = (item.short_definition || cleanDef.split('.')[0] || '')
+      .split(/[,;]/)
+      .map(s => s.trim())
+      .filter(s => s.length >= 2 && s.length <= 35)
+      .slice(0, 5);
+
+    return {
+      strongs_id: strongsId,
+      language: strongsId.startsWith('H') ? 'Hebrew' : 'Greek',
+      lemma: item.lexeme || strongsId,
+      transliteration: item.transliteration || strongsId,
+      core_meaning: shortGlosses.join(', ') || cleanDef.slice(0, 90),
+      extended_definition: cleanDef.slice(0, 380),
+      relational_direction: 'Contextual',
+      glosses: shortGlosses
+    };
+  } catch {
+    return null;
+  }
+}
+
+// Separate Greek/Hebrew word from trailing Strong's digits (e.g., "χάριτί5485" -> { word: "χάριτί", strongsId: "G5485" })
+function parseTaggedToken(rawToken, defaultPrefix) {
+  const match = rawToken.match(/^([^\d.,;·:?!()«»"]+)(\d+)([.,;·:?!()«»"]*)$/);
+  if (match) {
+    return {
+      word: match[1] + (match[3] || ''),
+      cleanWord: match[1],
+      strongsId: `${defaultPrefix}${match[2]}`
+    };
+  }
+  const clean = rawToken.replace(/\d+/g, '').trim();
+  return { word: clean, cleanWord: clean.replace(/[.,;·:?!()«»"]/g, ''), strongsId: null };
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Universal 3-Language Verse Lookup & Auto-Neon Seeder
     if (url.pathname === '/api/lookup') {
       const rawRef = url.searchParams.get('ref') || 'Romans 3:22';
       const parsed = resolveReference(rawRef);
 
       if (!parsed) {
-        return new Response(JSON.stringify({ error: `Could not parse reference "${rawRef}". Try e.g. "Ephesians 2:8", "Proverbs 1:7", or "Genesis 2:2".` }), {
+        return new Response(JSON.stringify({ error: `Could not parse reference "${rawRef}". Try e.g. "Ephesians 2:8" or "Proverbs 1:7".` }), {
           status: 400,
           headers: { 'Content-Type': 'application/json' }
         });
@@ -128,71 +168,34 @@ export default {
       try {
         const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
 
-        // A. Check if Neon already has rich curated tokens for this verse
-        if (sql) {
-          const existingVerses = await sql`SELECT * FROM verses WHERE verse_id = ${verseId}`;
-          const existingTokens = existingVerses.length > 0
-            ? await sql`
-                SELECT
-                  wt.*,
-                  lr.language,
-                  lr.lemma,
-                  lr.transliteration,
-                  lr.core_meaning,
-                  lr.extended_definition,
-                  lr.relational_direction,
-                  lr.lxx_bridge_id,
-                  bridge.lemma AS bridge_lemma,
-                  bridge.transliteration AS bridge_transliteration,
-                  bridge.core_meaning AS bridge_meaning
-                FROM word_tokens wt
-                LEFT JOIN lexicon_roots lr ON wt.strongs_id = lr.strongs_id
-                LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-                WHERE wt.verse_id = ${verseId}
-                ORDER BY wt.position ASC
-              `
-            : [];
-
-          // Only serve directly from Neon if it has at least 4 aligned words (or real Greek/Hebrew tokens)
-          if (existingVerses.length > 0 && existingTokens.length >= 4 && !existingVerses[0].original_text.includes('appears automatically')) {
-            const strongsIds = [...new Set(existingTokens.map(t => t.strongs_id).filter(Boolean))];
-            const glosses = strongsIds.length > 0
-              ? await sql`SELECT * FROM gloss_fanout WHERE strongs_id = ANY(${strongsIds}) ORDER BY occurrence_count DESC`
-              : [];
-
-            const enriched = existingTokens.map(t => ({
-              ...t,
-              gloss_fanout: glosses.filter(g => g.strongs_id === t.strongs_id)
-            }));
-
-            return new Response(JSON.stringify({
-              source: 'Live Neon PostgreSQL (Cached)',
-              verse: existingVerses[0],
-              tokens: enriched
-            }), { headers: { 'Content-Type': 'application/json' } });
-          }
-        }
-
-        // B. Fetch Real English + Original Hebrew/Greek + Greek Septuagint (LXX) in parallel
-        const [englishText, originalText, lxxGreekText] = await Promise.all([
+        // Fetch English, Original Hebrew/Greek, and Greek Septuagint/TR (with Strong's tags)
+        const [englishText, rawOriginal, taggedGreekText] = await Promise.all([
           fetchBollsVerse('WEB', book.id, chapter, verse),
           fetchBollsVerse(book.test === 'OT' ? 'WLC' : 'TISCH', book.id, chapter, verse),
-          book.test === 'OT' ? fetchBollsVerse('LXX', book.id, chapter, verse) : Promise.resolve('')
+          book.test === 'OT'
+            ? fetchBollsVerse('LXX', book.id, chapter, verse)
+            : fetchBollsVerse('TR', book.id, chapter, verse)
         ]);
 
-        if (!englishText && !originalText) {
+        const cleanOriginalDisplay = stripHtml((rawOriginal || taggedGreekText).replace(/\d+/g, ''));
+        if (!englishText && !cleanOriginalDisplay) {
           return new Response(JSON.stringify({ error: `Verse ${book.name} ${chapter}:${verse} not found.` }), {
             status: 404,
             headers: { 'Content-Type': 'application/json' }
           });
         }
 
-        // Greek text source for Pane 3 (Always Greek: NT Koine Greek for NT, Septuagint LXX Greek for OT)
-        const greekBridgeLine = book.test === 'OT' ? (lxxGreekText || originalText) : originalText;
-        const greekWords = greekBridgeLine.split(/\s+/).filter(Boolean);
+        // Parse tagged Greek tokens (extracting embedded Strong's IDs like G5485, G4102)
+        const greekSource = taggedGreekText || rawOriginal || '';
+        const parsedGreekTokens = greekSource
+          .split(/\s+/)
+          .filter(Boolean)
+          .map(t => parseTaggedToken(t, 'G'))
+          .filter(t => t.word.length > 0);
+
         const englishWords = englishText.split(/\s+/).filter(Boolean);
 
-        // Load Neon lexicon roots & glosses to match Greek/Hebrew words automatically
+        // Load Neon lexicon roots & glosses
         let dbRoots = [];
         let dbGlosses = [];
         if (sql) {
@@ -204,72 +207,120 @@ export default {
           dbGlosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
         }
 
-        // Build aligned Greek tokens for Pane 3 and interactive highlighter
-        const maxLen = Math.max(greekWords.length, englishWords.length);
-        const tokens = [];
+        // Auto-enrich any Strong's IDs in this verse that aren't in Neon yet
+        const uniqueStrongs = [...new Set(parsedGreekTokens.map(t => t.strongsId).filter(Boolean))];
+        for (const sId of uniqueStrongs) {
+          if (!dbRoots.some(r => r.strongs_id === sId)) {
+            const fetched = await fetchStrongsEntry(sId);
+            if (fetched) {
+              const newRoot = {
+                strongs_id: fetched.strongs_id,
+                language: fetched.language,
+                lemma: fetched.lemma,
+                transliteration: fetched.transliteration,
+                core_meaning: fetched.core_meaning,
+                extended_definition: fetched.extended_definition,
+                relational_direction: fetched.relational_direction,
+                lxx_bridge_id: null
+              };
+              dbRoots.push(newRoot);
 
-        for (let i = 0; i < maxLen; i++) {
-          const gWord = greekWords[i] || '';
-          const eWord = englishWords[i] || '';
-          const cleanEng = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
-          const cleanGrk = gWord.replace(/[.,;·:?!()«»"]/g, '');
+              if (sql) {
+                await sql`
+                  INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+                  VALUES (${newRoot.strongs_id}, ${newRoot.language}, ${newRoot.lemma}, ${newRoot.transliteration}, ${newRoot.core_meaning}, ${newRoot.extended_definition}, ${newRoot.relational_direction}, NULL)
+                  ON CONFLICT (strongs_id) DO NOTHING
+                `;
+                for (const gText of fetched.glosses) {
+                  const glossRow = { strongs_id: sId, english_gloss: gText, occurrence_count: 1, usage_note: `Lexical translation range for ${fetched.lemma}` };
+                  dbGlosses.push(glossRow);
+                  await sql`
+                    INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+                    VALUES (${sId}, ${gText}, 1, ${glossRow.usage_note})
+                  `;
+                }
+              }
+            }
+          }
+        }
 
-          // Match by Greek lemma/stem first, then by English gloss in Neon
-          let matchedRoot = cleanGrk.length >= 3
-            ? dbRoots.find(r => r.language === 'Greek' && (cleanGrk.startsWith(r.lemma.slice(0, 4)) || r.lemma.startsWith(cleanGrk.slice(0, 4))))
-            : null;
+        // Align each Greek token to its true English counterpart by matching glosses (not naive index i)
+        const usedEnglishIndices = new Set();
+        const tokens = parsedGreekTokens.map((gTok, idx) => {
+          const root = gTok.strongsId ? dbRoots.find(r => r.strongs_id === gTok.strongsId) : null;
+          const rootGlosses = gTok.strongsId ? dbGlosses.filter(g => g.strongs_id === gTok.strongsId) : [];
 
-          let matchedGloss = null;
-          if (!matchedRoot && cleanEng.length >= 3) {
-            matchedGloss = dbGlosses.find(g =>
-              g.english_gloss.toLowerCase() === cleanEng ||
-              (cleanEng.length >= 4 && g.english_gloss.toLowerCase().startsWith(cleanEng.slice(0, 4)))
-            );
-            if (matchedGloss) {
-              matchedRoot = dbRoots.find(r => r.strongs_id === matchedGloss.strongs_id) || null;
+          // Find matching English word in the verse by checking glosses & core meaning
+          let matchedEngIdx = -1;
+          const candidateTerms = [
+            ...rootGlosses.map(g => g.english_gloss.toLowerCase()),
+            ...(root?.core_meaning || '').toLowerCase().split(/[,;]/).map(s => s.trim())
+          ].filter(s => s.length >= 2);
+
+          for (let eIdx = 0; eIdx < englishWords.length; eIdx++) {
+            if (usedEnglishIndices.has(eIdx)) continue;
+            const cleanE = englishWords[eIdx].replace(/[^a-zA-Z]/g, '').toLowerCase();
+            if (!cleanE) continue;
+            if (candidateTerms.some(term => term === cleanE || (cleanE.length >= 4 && term.startsWith(cleanE.slice(0, 4))))) {
+              matchedEngIdx = eIdx;
+              usedEnglishIndices.add(eIdx);
+              break;
             }
           }
 
-          const tokenObj = {
-            id: i + 1,
-            position: i + 1,
-            english_word: eWord || gWord,
-            original_word: gWord || eWord,
-            strongs_id: matchedRoot ? matchedRoot.strongs_id : (book.test === 'OT' ? 'LXX-GRK' : 'NT-GRK'),
+          const alignedEnglish = matchedEngIdx >= 0
+            ? englishWords[matchedEngIdx]
+            : (rootGlosses[0]?.english_gloss || root?.core_meaning?.split(',')[0] || gTok.word);
+
+          return {
+            id: idx + 1,
+            position: idx + 1,
+            english_word: alignedEnglish,
+            original_word: gTok.word,
+            strongs_id: gTok.strongsId || (book.test === 'OT' ? 'LXX-GRK' : 'NT-GRK'),
             language: 'Greek',
-            lemma: matchedRoot ? matchedRoot.lemma : (cleanGrk || eWord),
-            transliteration: matchedRoot ? matchedRoot.transliteration : (book.test === 'OT' ? 'Septuagint (LXX) Greek' : 'Koine Greek'),
-            core_meaning: matchedRoot
-              ? matchedRoot.core_meaning
-              : (eWord ? `Aligned Greek form for "${eWord}"` : `Greek Septuagint / NT token`),
-            extended_definition: matchedRoot
-              ? matchedRoot.extended_definition
-              : `Greek word "${gWord}" in ${book.name} ${chapter}:${verse}. ${book.test === 'OT' ? 'From the Greek Septuagint (LXX) bridging the Hebrew Old Testament into New Testament Greek vocabulary.' : 'From the Koine Greek New Testament text.'}`,
-            relational_direction: matchedRoot ? matchedRoot.relational_direction : 'Contextual',
-            grammar_label: matchedRoot ? 'Lexicon Root Match' : (book.test === 'OT' ? 'LXX Greek Bridge' : 'Koine Greek Form'),
-            plain_grammar_note: matchedRoot
-              ? `Linked to ${matchedRoot.strongs_id} (${matchedRoot.transliteration}) — ${matchedRoot.core_meaning}`
-              : `Greek form "${gWord}" aligned with "${eWord || 'context'}" in ${book.name} ${chapter}:${verse}.`,
-            lxx_bridge_id: matchedRoot?.lxx_bridge_id || null,
-            bridge_lemma: matchedRoot?.bridge_lemma || null,
-            bridge_transliteration: matchedRoot?.bridge_transliteration || null,
-            bridge_meaning: matchedRoot?.bridge_meaning || null,
-            gloss_fanout: matchedRoot ? dbGlosses.filter(g => g.strongs_id === matchedRoot.strongs_id) : []
+            lemma: root ? root.lemma : gTok.cleanWord,
+            transliteration: root ? root.transliteration : (book.test === 'OT' ? 'Septuagint (LXX)' : 'Koine Greek'),
+            core_meaning: root ? root.core_meaning : `Greek token "${gTok.word}"`,
+            extended_definition: root
+              ? root.extended_definition
+              : `Greek word "${gTok.word}" in ${book.name} ${chapter}:${verse}.`,
+            relational_direction: root ? root.relational_direction : 'Contextual',
+            grammar_label: root ? `${root.language} Root (${gTok.strongsId})` : 'Greek Form',
+            plain_grammar_note: root
+              ? `Strong's ${gTok.strongsId} (${root.transliteration}): ${root.core_meaning}`
+              : `Greek form "${gTok.word}" in ${book.name} ${chapter}:${verse}.`,
+            lxx_bridge_id: root?.lxx_bridge_id || null,
+            bridge_lemma: root?.bridge_lemma || null,
+            bridge_transliteration: root?.bridge_transliteration || null,
+            bridge_meaning: root?.bridge_meaning || null,
+            gloss_fanout: rootGlosses
           };
+        });
 
-          tokens.push(tokenObj);
-        }
+        // Build English highlighter tokens linked to their exact Greek token ID
+        const englishTokens = englishWords.map((eWord, eIdx) => {
+          const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
+          const linkedGreek = tokens.find(t =>
+            t.english_word.replace(/[^a-zA-Z]/g, '').toLowerCase() === cleanE ||
+            t.gloss_fanout?.some(g => cleanE.length >= 3 && g.english_gloss.toLowerCase().includes(cleanE))
+          );
+          return {
+            eIdx,
+            word: eWord,
+            linkedToken: linkedGreek || tokens[Math.min(eIdx, tokens.length - 1)] || null
+          };
+        });
 
-        // C. Auto-seed this verse and its Greek tokens into Neon PostgreSQL so it persists permanently
+        // Save verse & aligned tokens to Neon PostgreSQL
         if (sql) {
           await sql`
             INSERT INTO verses (verse_id, book, chapter, verse, english_text, original_text)
-            VALUES (${verseId}, ${book.name}, ${chapter}, ${verse}, ${englishText}, ${originalText || greekBridgeLine})
+            VALUES (${verseId}, ${book.name}, ${chapter}, ${verse}, ${englishText}, ${cleanOriginalDisplay})
             ON CONFLICT (verse_id) DO UPDATE SET
               english_text = EXCLUDED.english_text,
               original_text = EXCLUDED.original_text
           `;
-
           await sql`DELETE FROM word_tokens WHERE verse_id = ${verseId}`;
           for (const t of tokens) {
             const validStrongs = dbRoots.some(r => r.strongs_id === t.strongs_id) ? t.strongs_id : null;
@@ -281,62 +332,18 @@ export default {
         }
 
         return new Response(JSON.stringify({
-          source: 'Auto-Seeded to Neon PostgreSQL (WLC + LXX + Koine)',
+          source: 'Live Neon PostgreSQL + Strongs Alignment',
           verse: {
             verse_id: verseId,
             book: book.name,
             chapter,
             verse,
             english_text: englishText,
-            original_text: originalText || greekBridgeLine
+            original_text: cleanOriginalDisplay
           },
-          tokens
+          tokens,
+          englishTokens
         }), { headers: { 'Content-Type': 'application/json' } });
-      } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      }
-    }
-
-    // 2. Lexicon Search Endpoint
-    if (url.pathname === '/api/search') {
-      const q = (url.searchParams.get('q') || '').trim();
-      const direction = (url.searchParams.get('direction') || 'ALL').trim();
-      try {
-        const sql = neon(env.DATABASE_URL);
-        const pattern = `%${q}%`;
-        const roots = direction === 'ALL'
-          ? await sql`
-              SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-              FROM lexicon_roots lr
-              LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-              WHERE lr.strongs_id ILIKE ${pattern} OR lr.transliteration ILIKE ${pattern} OR lr.core_meaning ILIKE ${pattern} OR lr.lemma ILIKE ${pattern}
-              ORDER BY lr.strongs_id ASC
-            `
-          : await sql`
-              SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-              FROM lexicon_roots lr
-              LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-              WHERE lr.relational_direction = ${direction}
-                AND (lr.strongs_id ILIKE ${pattern} OR lr.transliteration ILIKE ${pattern} OR lr.core_meaning ILIKE ${pattern} OR lr.lemma ILIKE ${pattern})
-              ORDER BY lr.strongs_id ASC
-            `;
-
-        const strongsIds = roots.map(r => r.strongs_id);
-        const glosses = strongsIds.length > 0
-          ? await sql`SELECT * FROM gloss_fanout WHERE strongs_id = ANY(${strongsIds}) ORDER BY occurrence_count DESC`
-          : [];
-
-        const results = roots.map(root => ({
-          ...root,
-          gloss_fanout: glosses.filter(g => g.strongs_id === root.strongs_id)
-        }));
-
-        return new Response(JSON.stringify({ results }), {
-          headers: { 'Content-Type': 'application/json' }
-        });
       } catch (err) {
         return new Response(JSON.stringify({ error: err.message }), {
           status: 500,
