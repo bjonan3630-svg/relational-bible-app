@@ -130,10 +130,6 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(1);
   const [loadingLex, setLoadingLex] = useState(false);
 
-  // Tyndale House STEPBible Upgrade State
-  const [upgradeStatus, setUpgradeStatus] = useState('');
-  const [isUpgrading, setIsUpgrading] = useState(false);
-
   // All-66-Books Word Concordance State
   const [concordanceEntry, setConcordanceEntry] = useState(null);
   const [concordanceData, setConcordanceData] = useState(null);
@@ -206,34 +202,6 @@ export default function App() {
       });
     return () => { active = false; };
   }, [view, concordanceEntry, concordancePage]);
-
-  const runStepBibleUpgrade = async () => {
-    if (isUpgrading) return;
-    setIsUpgrading(true);
-    try {
-      for (const lang of ['Greek', 'Hebrew']) {
-        let offset = 0;
-        let done = false;
-        while (!done) {
-          setUpgradeStatus(`Upgrading ${lang} lexicon with Tyndale STEPBible (${offset} entries)...`);
-          const res = await fetch(`/api/upgrade-stepbible?lang=${lang}&offset=${offset}&limit=500`, {
-            method: 'POST'
-          });
-          const json = await res.json();
-          if (!res.ok) throw new Error(json.error || 'Upgrade failed');
-          offset = json.nextOffset;
-          done = json.done;
-          setUpgradeStatus(`Upgrading ${lang}: ${offset} / ${json.totalAvailable} scholarly entries...`);
-        }
-      }
-      setUpgradeStatus('Complete! All 14,298 Greek & Hebrew roots upgraded to Tyndale House STEPBible scholarly glosses.');
-      setCurrentPage(1);
-    } catch (err) {
-      setUpgradeStatus(`Upgrade Error: ${err.message}`);
-    } finally {
-      setIsUpgrading(false);
-    }
-  };
 
   const openWordConcordance = entry => {
     setConcordanceEntry(entry);
@@ -522,39 +490,12 @@ export default function App() {
           )}
         </div>
       )}
+
       {/* ================================================================= */}
-      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON + STEPBIBLE UPGRADE BAR        */}
+      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON                                */}
       {/* ================================================================= */}
       {view === 'lexicon' && (
         <div>
-          <div style={{ background: '#EEF5F5', border: '1px solid #1F6E6E', borderRadius: 8, padding: '12px 16px', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-            <div>
-              <strong style={{ fontSize: 14, color: '#1E2D3D' }}>
-                Tyndale House Cambridge (STEPBible) Scholarly Lexicon Upgrade
-              </strong>
-              <div style={{ fontSize: 12, color: '#3D4650', fontFamily: 'sans-serif' }}>
-                {upgradeStatus || 'Upgrade all 14,298 Greek & Hebrew entries with clean, sermon-accurate scholarly glosses.'}
-              </div>
-            </div>
-            <button
-              onClick={runStepBibleUpgrade}
-              disabled={isUpgrading}
-              style={{
-                padding: '9px 16px',
-                borderRadius: 6,
-                border: 'none',
-                background: isUpgrading ? '#8C8577' : '#1F6E6E',
-                color: '#FFF',
-                fontWeight: 'bold',
-                cursor: isUpgrading ? 'wait' : 'pointer',
-                fontFamily: 'sans-serif',
-                fontSize: 13
-              }}
-            >
-              {isUpgrading ? 'Upgrading Lexicon...' : 'Upgrade to STEPBible Glosses'}
-            </button>
-          </div>
-
           <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderRadius: 8, padding: 20, marginBottom: 18 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
               <div>
