@@ -11,11 +11,10 @@ export default function App() {
   const [status, setStatus] = useState('Connecting...');
   const [errorDetail, setErrorDetail] = useState('');
 
-  // Lexicon tab states
+  // Tab & Lexicon filter states
   const [activeTab, setActiveTab] = useState('verse');
   const [lexiconQuery, setLexiconQuery] = useState('');
   const [directionFilter, setDirectionFilter] = useState('ALL');
-  const [searchResults, setSearchResults] = useState([]);
 
   useEffect(() => {
     let active = true;
@@ -44,26 +43,9 @@ export default function App() {
     return () => { active = false; };
   }, [activeRef]);
 
-  useEffect(() => {
-    if (activeTab !== 'lexicon') return;
-    let active = true;
-    const params = new URLSearchParams({ q: lexiconQuery, direction: directionFilter });
-    fetch(`/api/search?${params.toString()}`)
-      .then(res => (res.ok ? res.json() : Promise.reject()))
-      .then(json => {
-        if (active && json.results) {
-          setSearchResults(json.results);
-          if (json.results.length > 0 && !selectedItem) setSelectedItem(json.results[0]);
-        }
-      })
-      .catch(() => {});
-    return () => { active = false; };
-  }, [activeTab, lexiconQuery, directionFilter]);
-
   const handleSearchSubmit = e => {
     e.preventDefault();
     if (searchInput.trim()) {
-      setActiveTab('verse');
       setActiveRef(searchInput.trim());
     }
   };
@@ -80,6 +62,22 @@ export default function App() {
     if (found) setSelectedItem(found);
   };
 
+  // Filter all words in the currently loaded verse for the Lexicon & Relational Graph tab
+  const filteredVerseWords = (data?.tokens || []).filter(token => {
+    const matchesDirection =
+      directionFilter === 'ALL' ||
+      (token.relational_direction || '').toLowerCase().includes(directionFilter.toLowerCase());
+    const q = lexiconQuery.trim().toLowerCase();
+    const matchesQuery =
+      !q ||
+      (token.english_word || '').toLowerCase().includes(q) ||
+      (token.original_word || '').toLowerCase().includes(q) ||
+      (token.transliteration || '').toLowerCase().includes(q) ||
+      (token.strongs_id || '').toLowerCase().includes(q) ||
+      (token.core_meaning || '').toLowerCase().includes(q);
+    return matchesDirection && matchesQuery;
+  });
+
   return (
     <div style={{ maxWidth: 1240, margin: '0 auto', padding: '20px' }}>
       {/* Header */}
@@ -89,10 +87,16 @@ export default function App() {
           <h1 style={{ margin: '4px 0 0 0', fontSize: 24 }}>Hebrew &bull; Greek &bull; English Semantic Highlighter</h1>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button onClick={() => setActiveTab('verse')} style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'verse' ? '#1E2D3D' : '#FFF', color: activeTab === 'verse' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}>
+          <button
+            onClick={() => setActiveTab('verse')}
+            style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'verse' ? '#1E2D3D' : '#FFF', color: activeTab === 'verse' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}
+          >
             Scripture Highlighter
           </button>
-          <button onClick={() => setActiveTab('lexicon')} style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'lexicon' ? '#1E2D3D' : '#FFF', color: activeTab === 'lexicon' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}>
+          <button
+            onClick={() => setActiveTab('lexicon')}
+            style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'lexicon' ? '#1E2D3D' : '#FFF', color: activeTab === 'lexicon' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}
+          >
             Lexicon &amp; Relational Graph
           </button>
           <span style={{ fontSize: 12, padding: '5px 10px', background: '#E3F1E8', color: '#1A5E32', borderRadius: 4, fontFamily: 'sans-serif', fontWeight: 'bold' }}>
@@ -119,7 +123,7 @@ export default function App() {
             <button
               key={ex}
               type="button"
-              onClick={() => { setSearchInput(ex); setActiveTab('verse'); setActiveRef(ex); }}
+              onClick={() => { setSearchInput(ex); setActiveRef(ex); }}
               style={{ padding: '3px 9px', borderRadius: 12, border: '1px solid #D6CEBE', background: activeRef.toLowerCase() === ex.toLowerCase() ? '#FDF5DF' : '#FAF8F2', cursor: 'pointer', fontSize: 12, color: '#1E2D3D' }}
             >
               {ex}
@@ -134,8 +138,9 @@ export default function App() {
         </div>
       )}
 
-      {/* Main Workspace: Left = 3 Translations & Word Highlighter | Right = Semantic Inspector */}
+      {/* Main Split Workspace */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18 }}>
+        {/* TAB 1 LEFT PANE: Three-Translation Scripture Highlighter */}
         {activeTab === 'verse' && data?.verse && (
           <div style={{ background: '#FFF', border: '1px solid #D6CEBE', borderRadius: 6, padding: 18 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -185,7 +190,7 @@ export default function App() {
               <p style={{ fontSize: 21, lineHeight: 1.65, margin: 0 }}>{data.verse.original_text}</p>
             </div>
 
-            {/* Translation 3: Aligned Word-by-Word & Septuagint / Transliteration Layer */}
+            {/* Translation 3: Aligned Word-by-Word & Septuagint Bridge Layer */}
             <div style={{ padding: 12, background: '#F4F8F8', borderRadius: 6, borderLeft: '4px solid #1F6E6E' }}>
               <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', textTransform: 'uppercase', marginBottom: 8 }}>
                 3. Aligned Original &amp; Septuagint Bridge Tokens
@@ -218,35 +223,85 @@ export default function App() {
           </div>
         )}
 
-        {/* Lexicon Tab View */}
-        {activeTab === 'lexicon' && (
+        {/* TAB 2 LEFT PANE: All Words in the Active Verse + Relational Filter */}
+        {activeTab === 'lexicon' && data?.verse && (
           <div style={{ background: '#FFF', border: '1px solid #D6CEBE', borderRadius: 6, padding: 18 }}>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 6 }}>
+              <div style={{ fontSize: 13, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase' }}>
+                All Words in {data.verse.book} {data.verse.chapter}:{data.verse.verse} ({filteredVerseWords.length})
+              </div>
+              <span style={{ fontSize: 12, color: '#5C584F', fontFamily: 'sans-serif' }}>
+                Select any word to inspect translations &rarr;
+              </span>
+            </div>
+
+            {/* Filter bar for the verse's word list */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               <input
                 type="text"
-                placeholder="Filter roots (G4102, H5117, rest, faith)..."
+                placeholder="Filter words in this verse..."
                 value={lexiconQuery}
                 onChange={e => setLexiconQuery(e.target.value)}
-                style={{ flex: '1 1 200px', padding: '8px 10px', borderRadius: 4, border: '1px solid #B8B0A0', fontSize: 14 }}
+                style={{ flex: '1 1 160px', padding: '7px 10px', borderRadius: 4, border: '1px solid #B8B0A0', fontSize: 13 }}
               />
               {DIRECTIONS.map(dir => (
-                <button key={dir} onClick={() => setDirectionFilter(dir)} style={{ padding: '6px 10px', cursor: 'pointer', borderRadius: 4, border: '1px solid #1E2D3D', background: directionFilter === dir ? '#1E2D3D' : '#FAF8F2', color: directionFilter === dir ? '#FFF' : '#1E2D3D', fontSize: 12 }}>
+                <button
+                  key={dir}
+                  onClick={() => setDirectionFilter(dir)}
+                  style={{
+                    padding: '6px 9px',
+                    cursor: 'pointer',
+                    borderRadius: 4,
+                    border: '1px solid #1E2D3D',
+                    background: directionFilter === dir ? '#1E2D3D' : '#FAF8F2',
+                    color: directionFilter === dir ? '#FFF' : '#1E2D3D',
+                    fontSize: 11,
+                    fontFamily: 'sans-serif'
+                  }}
+                >
                   {dir}
                 </button>
               ))}
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {searchResults.map(root => {
-                const isSelected = selectedItem?.strongs_id === root.strongs_id;
+
+            {/* Sequential Word-by-Word List of the Verse */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 540, overflowY: 'auto', paddingRight: 4 }}>
+              {filteredVerseWords.map(token => {
+                const isSelected = selectedItem?.id === token.id;
                 return (
-                  <button key={root.strongs_id} onClick={() => setSelectedItem(root)} style={{ padding: '10px 12px', textAlign: 'left', cursor: 'pointer', borderRadius: 6, border: isSelected ? '2px solid #B8860B' : '1px solid #D6CEBE', background: isSelected ? '#FDF7E7' : '#FAF8F2' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 16 }}>{root.lemma} ({root.transliteration})</strong>
-                      <span style={{ fontSize: 11, fontFamily: 'sans-serif', background: '#1E2D3D', color: '#FFF', padding: '2px 7px', borderRadius: 4 }}>
-                        {root.strongs_id} &bull; {root.relational_direction}
-                      </span>
+                  <button
+                    key={token.id}
+                    onClick={() => setSelectedItem(token)}
+                    style={{
+                      padding: '10px 12px',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                      borderRadius: 6,
+                      border: isSelected ? '2px solid #B8860B' : '1px solid #D6CEBE',
+                      background: isSelected ? '#FDF7E7' : '#FAF8F2',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 10
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 12, color: '#7A2E2E', fontFamily: 'sans-serif', fontWeight: 'bold' }}>
+                        #{token.position} &bull; English: &ldquo;{token.english_word}&rdquo;
+                      </div>
+                      <div style={{ fontSize: 17, fontWeight: 'bold', color: '#1E2D3D', marginTop: 2 }}>
+                        {token.original_word} <small style={{ fontSize: 13, fontWeight: 'normal', color: '#5C584F' }}>({token.transliteration})</small>
+                      </div>
+                      <div style={{ fontSize: 12, color: '#3D4650', marginTop: 2 }}>{token.core_meaning}</div>
                     </div>
-                    <div style={{ fontSize: 13, color: '#3D4650', marginTop: 4 }}>{root.core_meaning}</div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <span style={{ display: 'inline-block', fontSize: 11, fontFamily: 'sans-serif', background: '#1E2D3D', color: '#FFF', padding: '2px 7px', borderRadius: 4 }}>
+                        {token.strongs_id}
+                      </span>
+                      <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#7A5404', marginTop: 4 }}>
+                        {token.relational_direction}
+                      </div>
+                    </div>
                   </button>
                 );
               })}
@@ -254,11 +309,11 @@ export default function App() {
           </div>
         )}
 
-        {/* Right Pane: Highlighted Word Inspector (Meaning, All English Translations, Grammar Lens & Relational Direction) */}
+        {/* RIGHT PANE (SHARED ACROSS BOTH TABS): Full Semantic Translation, Meaning, Grammar Lens & Relational Direction */}
         {selectedItem && (
           <div style={{ background: '#FFF', border: '1px solid #D6CEBE', borderTop: '4px solid #B8860B', borderRadius: 6, padding: 18 }}>
             <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase', marginBottom: 4 }}>
-              Highlighted Word Semantic Inspector
+              Word Translation &amp; Relational Breakdown
             </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
               <span style={{ fontSize: 26, fontWeight: 'bold' }}>
@@ -312,7 +367,7 @@ export default function App() {
               ))
             ) : (
               <div style={{ fontSize: 13, color: '#5C584F', background: '#FAF8F2', padding: 10, borderRadius: 4 }}>
-                Highlight any underlined word (like <em>faith</em>, <em>believe</em>, <em>rest</em>, <em>fear</em>, <em>beginning</em>, or <em>into</em>) to view its complete multi-translation fan-out.
+                Select any lexically linked word in this verse to view its full multi-translation English fan-out.
               </div>
             )}
           </div>
