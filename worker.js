@@ -245,35 +245,51 @@ export default {
         }
 
         const findRootForToken = (tok, lang) => {
-          if (tok.strongsId && rootsById.has(tok.strongsId)) {
-            return rootsById.get(tok.strongsId);
-          }
-          if (lang === 'Greek') {
-            const cleanNorm = normalizeGreek(tok.cleanWord).replace(/[^α-ω]/g, '');
-            if (!cleanNorm) return null;
-            if (greekByNormLemma.has(cleanNorm)) return greekByNormLemma.get(cleanNorm);
+        if (tok.strongsId && rootsById.has(tok.strongsId)) {
+          return rootsById.get(tok.strongsId);
+        }
+        if (lang === 'Greek') {
+          const cleanNorm = normalizeGreek(tok.cleanWord).replace(/[^α-ω]/g, '');
+          if (!cleanNorm) return null;
 
-            for (let len = cleanNorm.length - 1; len >= 4; len--) {
-              const prefix = cleanNorm.slice(0, len);
-              for (const [normLemma, rootObj] of greekByNormLemma.entries()) {
-                if (normLemma.startsWith(prefix)) return rootObj;
-              }
-            }
-          } else {
-            const cleanHeb = stripHebrewPoints(tok.cleanWord).replace(/[^\u05D0-\u05EA]/g, '');
-            if (!cleanHeb) return null;
-            if (hebrewByNormLemma.has(cleanHeb)) return hebrewByNormLemma.get(cleanHeb);
+          // 1. Exact accent-stripped match (e.g., πετρος -> G4074, αποστολος -> G652)
+          if (greekByNormLemma.has(cleanNorm)) return greekByNormLemma.get(cleanNorm);
 
-            const withoutPrefix = cleanHeb.length >= 4 ? cleanHeb.slice(1) : cleanHeb;
-            if (hebrewByNormLemma.has(withoutPrefix)) return hebrewByNormLemma.get(withoutPrefix);
-            for (const [normHeb, rootObj] of hebrewByNormLemma.entries()) {
-              if (normHeb.length >= 3 && (cleanHeb.includes(normHeb) || normHeb.startsWith(withoutPrefix.slice(0, 3)))) {
-                return rootObj;
+          // 2. Strip common Greek noun/adjective/verb inflected endings to find exact lexical form
+          const endings = ['ουσ', 'ων', 'οισ', 'αισ', 'ασ', 'εσ', 'ωσ', 'ου', 'ω', 'ον', 'αν', 'ην', 'ιν', 'οσ', 'ησ', 'ισ', 'α', 'η', 'ι', 'ο', 'υ'];
+          for (const end of endings) {
+            if (cleanNorm.length > end.length + 3 && cleanNorm.endsWith(end)) {
+              const base = cleanNorm.slice(0, -end.length);
+              for (const candidateSuffix of ['οσ', 'η', 'α', 'ον', 'ισ', 'ω', 'μι', 'μα', '']) {
+                const candidate = base + candidateSuffix;
+                if (greekByNormLemma.has(candidate)) return greekByNormLemma.get(candidate);
               }
             }
           }
-          return null;
-        };
+
+          // 3. High-confidence stem match (requires at least 6 matching characters so short prefixes never collide)
+          if (cleanNorm.length >= 6) {
+            const stem6 = cleanNorm.slice(0, 6);
+            for (const [normLemma, rootObj] of greekByNormLemma.entries()) {
+              if (normLemma.startsWith(stem6)) return rootObj;
+            }
+          }
+        } else {
+          const cleanHeb = stripHebrewPoints(tok.cleanWord).replace(/[^\u05D0-\u05EA]/g, '');
+          if (!cleanHeb) return null;
+          if (hebrewByNormLemma.has(cleanHeb)) return hebrewByNormLemma.get(cleanHeb);
+
+          const withoutPrefix = cleanHeb.length >= 4 ? cleanHeb.slice(1) : cleanHeb;
+          if (hebrewByNormLemma.has(withoutPrefix)) return hebrewByNormLemma.get(withoutPrefix);
+
+          for (const [normHeb, rootObj] of hebrewByNormLemma.entries()) {
+            if (normHeb.length >= 3 && (withoutPrefix === normHeb || (withoutPrefix.length >= 4 && normHeb.startsWith(withoutPrefix.slice(0, 4))))) {
+              return rootObj;
+            }
+          }
+        }
+        return null;
+      };
 
         const greekTokensRaw = parseTaggedTokens(rawGreekTagged || rawGreekClean || '', 'G');
         const hebrewTokensRaw = parseTaggedTokens(rawHebrew || '', 'H');
