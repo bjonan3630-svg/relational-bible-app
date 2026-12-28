@@ -1,18 +1,19 @@
 import React, { useState, useEffect } from 'react';
 
-const QUICK_EXAMPLES = ['Romans 3:22', 'Proverbs 1:7', 'Genesis 2:2', 'Matthew 11:28', 'John 3:16', 'Hebrews 4:9'];
+const QUICK_EXAMPLES = ['Ephesians 2:8', 'Romans 3:22', 'Proverbs 1:7', 'Genesis 2:2', 'Matthew 11:28', 'John 3:16'];
 const DIRECTIONS = ['ALL', 'God-to-Us', 'Us-to-God', 'Mutual'];
 
 export default function App() {
-  const [searchInput, setSearchInput] = useState('Romans 3:22');
-  const [activeRef, setActiveRef] = useState('Romans 3:22');
+  const [searchInput, setSearchInput] = useState('Ephesians 2:8');
+  const [activeRef, setActiveRef] = useState('Ephesians 2:8');
   const [data, setData] = useState(null);
   const [selectedItem, setSelectedItem] = useState(null);
   const [status, setStatus] = useState('Connecting...');
   const [errorDetail, setErrorDetail] = useState('');
 
-  // Tab & Lexicon filter states
+  // Tab states
   const [activeTab, setActiveTab] = useState('verse');
+  const [originalLangTab, setOriginalLangTab] = useState('greek');
   const [lexiconQuery, setLexiconQuery] = useState('');
   const [directionFilter, setDirectionFilter] = useState('ALL');
 
@@ -29,7 +30,8 @@ export default function App() {
       .then(json => {
         if (active && json.verse) {
           setData(json);
-          const firstRichToken = json.tokens.find(t => t.strongs_id !== 'WEB') || json.tokens[0] || null;
+          setOriginalLangTab(json.verse.testament === 'OT' ? 'hebrew' : 'greek');
+          const firstRichToken = json.tokens.find(t => t.gloss_fanout?.length > 0) || json.tokens[0] || null;
           setSelectedItem(firstRichToken);
           setStatus(json.source || 'Live Neon PostgreSQL');
         }
@@ -45,24 +47,22 @@ export default function App() {
 
   const handleSearchSubmit = e => {
     e.preventDefault();
-    if (searchInput.trim()) {
-      setActiveRef(searchInput.trim());
-    }
+    if (searchInput.trim()) setActiveRef(searchInput.trim());
   };
 
-  // Detect text selection/highlighting on the English verse paragraph
   const handleTextSelection = () => {
-    if (!data?.tokens) return;
+    if (!data?.englishTokens) return;
     const selection = window.getSelection()?.toString().trim().toLowerCase();
     if (!selection || selection.length < 2) return;
-    const found = data.tokens.find(t =>
-      t.english_word.toLowerCase().includes(selection) ||
-      selection.includes(t.english_word.replace(/[^a-zA-Z]/g, '').toLowerCase())
+    const found = data.englishTokens.find(et =>
+      et.linkedToken && (
+        et.word.toLowerCase().includes(selection) ||
+        selection.includes(et.word.replace(/[^a-zA-Z]/g, '').toLowerCase())
+      )
     );
-    if (found) setSelectedItem(found);
+    if (found?.linkedToken) setSelectedItem(found.linkedToken);
   };
 
-  // Filter all words in the currently loaded verse for the Lexicon & Relational Graph tab
   const filteredVerseWords = (data?.tokens || []).filter(token => {
     const matchesDirection =
       directionFilter === 'ALL' ||
@@ -87,16 +87,10 @@ export default function App() {
           <h1 style={{ margin: '4px 0 0 0', fontSize: 24 }}>Hebrew &bull; Greek &bull; English Semantic Highlighter</h1>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <button
-            onClick={() => setActiveTab('verse')}
-            style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'verse' ? '#1E2D3D' : '#FFF', color: activeTab === 'verse' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}
-          >
+          <button onClick={() => setActiveTab('verse')} style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'verse' ? '#1E2D3D' : '#FFF', color: activeTab === 'verse' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}>
             Scripture Highlighter
           </button>
-          <button
-            onClick={() => setActiveTab('lexicon')}
-            style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'lexicon' ? '#1E2D3D' : '#FFF', color: activeTab === 'lexicon' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}
-          >
+          <button onClick={() => setActiveTab('lexicon')} style={{ padding: '8px 14px', cursor: 'pointer', background: activeTab === 'lexicon' ? '#1E2D3D' : '#FFF', color: activeTab === 'lexicon' ? '#FFF' : '#1E2D3D', border: '1px solid #1E2D3D', borderRadius: 4, fontWeight: 'bold' }}>
             Lexicon &amp; Relational Graph
           </button>
           <span style={{ fontSize: 12, padding: '5px 10px', background: '#E3F1E8', color: '#1A5E32', borderRadius: 4, fontFamily: 'sans-serif', fontWeight: 'bold' }}>
@@ -111,7 +105,7 @@ export default function App() {
           type="text"
           value={searchInput}
           onChange={e => setSearchInput(e.target.value)}
-          placeholder="Search any Scripture (e.g., Romans 3:22, Proverbs 1:7, Genesis 2:2, John 3:16, Hebrews 4:9)..."
+          placeholder="Search any Scripture (e.g., Ephesians 2:8, Romans 3:22, Proverbs 1:7, Genesis 2:2)..."
           style={{ flex: '1 1 320px', padding: '11px 14px', fontSize: 16, borderRadius: 6, border: '1px solid #C8BFA8', fontFamily: 'Georgia, serif' }}
         />
         <button type="submit" style={{ padding: '11px 22px', background: '#1E2D3D', color: '#FFF', border: 'none', borderRadius: 6, fontSize: 15, fontWeight: 'bold', cursor: 'pointer' }}>
@@ -140,7 +134,7 @@ export default function App() {
 
       {/* Main Split Workspace */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 18 }}>
-        {/* TAB 1 LEFT PANE: Three-Translation Scripture Highlighter */}
+        {/* TAB 1 LEFT PANE: Three-Layer Scripture Reader */}
         {activeTab === 'verse' && data?.verse && (
           <div style={{ background: '#FFF', border: '1px solid #D6CEBE', borderRadius: 6, padding: 18 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
@@ -148,52 +142,95 @@ export default function App() {
                 {data.verse.book} {data.verse.chapter}:{data.verse.verse}
               </span>
               <span style={{ fontSize: 12, color: '#5C584F', fontFamily: 'sans-serif' }}>
-                Click or highlight any word below
+                Click or highlight any English word below
               </span>
             </div>
 
-            {/* Translation 1: English Interactive Highlighter */}
+            {/* Box 1: Actual English Translation with Interactive Highlighter */}
             <div style={{ marginBottom: 14, padding: 12, background: '#FAF8F2', borderRadius: 6, borderLeft: '4px solid #B8860B' }}>
               <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase', marginBottom: 6 }}>
                 1. English Translation (Interactive Highlighter)
               </div>
-              <div onMouseUp={handleTextSelection} style={{ fontSize: 18, lineHeight: 1.7, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                {data.tokens.map(token => {
-                  const isHighlighted = selectedItem?.id === token.id;
-                  const hasLexicon = token.strongs_id && token.strongs_id !== 'WEB';
+              <div onMouseUp={handleTextSelection} style={{ fontSize: 18, lineHeight: 1.75, display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                {(data.englishTokens || []).map(et => {
+                  const isHighlighted = et.linkedToken && selectedItem?.id === et.linkedToken.id;
+                  const hasRoot = Boolean(et.linkedToken);
                   return (
                     <span
-                      key={token.id}
-                      onClick={() => setSelectedItem(token)}
+                      key={et.eIdx}
+                      onClick={() => et.linkedToken && setSelectedItem(et.linkedToken)}
                       style={{
-                        padding: '2px 6px',
+                        padding: '2px 5px',
                         borderRadius: 4,
-                        cursor: 'pointer',
-                        background: isHighlighted ? '#F7D774' : hasLexicon ? '#EFE7D1' : 'transparent',
-                        borderBottom: hasLexicon ? '2px solid #B8860B' : '1px dashed #C8BFA8',
+                        cursor: hasRoot ? 'pointer' : 'default',
+                        background: isHighlighted ? '#F7D774' : hasRoot ? '#EFE7D1' : 'transparent',
+                        borderBottom: hasRoot ? '2px solid #B8860B' : 'none',
                         fontWeight: isHighlighted ? 'bold' : 'normal',
                         transition: 'all 0.15s ease'
                       }}
                     >
-                      {token.english_word}
+                      {et.word}
                     </span>
                   );
                 })}
               </div>
             </div>
 
-            {/* Translation 2: Original Hebrew / Greek Text */}
+            {/* Box 2: Greek & Hebrew Toggle Tabs */}
             <div style={{ marginBottom: 14, padding: 12, background: '#FAF8F2', borderRadius: 6, borderLeft: '4px solid #1E2D3D' }}>
-              <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1E2D3D', textTransform: 'uppercase', marginBottom: 6 }}>
-                2. Original Hebrew / Greek Text
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, flexWrap: 'wrap', gap: 6 }}>
+                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1E2D3D', textTransform: 'uppercase' }}>
+                  2. Biblical Language Text
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    onClick={() => setOriginalLangTab('greek')}
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 12,
+                      fontFamily: 'sans-serif',
+                      fontWeight: 'bold',
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      border: '1px solid #1E2D3D',
+                      background: originalLangTab === 'greek' ? '#1E2D3D' : '#FFF',
+                      color: originalLangTab === 'greek' ? '#FFF' : '#1E2D3D'
+                    }}
+                  >
+                    Greek ({data.verse.testament === 'OT' ? 'Septuagint LXX' : 'Koine NT'})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOriginalLangTab('hebrew')}
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 12,
+                      fontFamily: 'sans-serif',
+                      fontWeight: 'bold',
+                      borderRadius: 4,
+                      cursor: 'pointer',
+                      border: '1px solid #1E2D3D',
+                      background: originalLangTab === 'hebrew' ? '#1E2D3D' : '#FFF',
+                      color: originalLangTab === 'hebrew' ? '#FFF' : '#1E2D3D'
+                    }}
+                  >
+                    Hebrew ({data.verse.testament === 'OT' ? 'Original WLC' : 'Delitzsch NT'})
+                  </button>
+                </div>
               </div>
-              <p style={{ fontSize: 21, lineHeight: 1.65, margin: 0 }}>{data.verse.original_text}</p>
+              <p
+                dir={originalLangTab === 'hebrew' ? 'rtl' : 'ltr'}
+                style={{ fontSize: originalLangTab === 'hebrew' ? 23 : 20, lineHeight: 1.7, margin: 0 }}
+              >
+                {originalLangTab === 'greek' ? data.verse.greek_text : data.verse.hebrew_text}
+              </p>
             </div>
 
-            {/* Translation 3: Aligned Word-by-Word & Septuagint Bridge Layer */}
+            {/* Box 3: Aligned Greek & Septuagint Bridge Tokens */}
             <div style={{ padding: 12, background: '#F4F8F8', borderRadius: 6, borderLeft: '4px solid #1F6E6E' }}>
               <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', textTransform: 'uppercase', marginBottom: 8 }}>
-                3. Aligned Original &amp; Septuagint Bridge Tokens
+                3. Aligned Greek &amp; Septuagint Bridge Tokens
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                 {data.tokens.map(token => {
@@ -211,8 +248,9 @@ export default function App() {
                         background: isHighlighted ? '#FDF7E7' : '#FFF'
                       }}
                     >
-                      <div style={{ fontWeight: 'bold', fontSize: 15, color: '#1E2D3D' }}>{token.original_word}</div>
-                      <div style={{ fontSize: 12, color: '#4A5560' }}>
+                      <div style={{ fontWeight: 'bold', fontSize: 16, color: '#1E2D3D' }}>{token.original_word}</div>
+                      <div style={{ fontSize: 12, color: '#8A6205', fontWeight: 'bold' }}>{token.english_word}</div>
+                      <div style={{ fontSize: 11, color: '#4A5560' }}>
                         {token.transliteration} &bull; <strong>{token.strongs_id}</strong>
                       </div>
                     </button>
@@ -235,7 +273,6 @@ export default function App() {
               </span>
             </div>
 
-            {/* Filter bar for the verse's word list */}
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
               <input
                 type="text"
@@ -264,7 +301,6 @@ export default function App() {
               ))}
             </div>
 
-            {/* Sequential Word-by-Word List of the Verse */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 540, overflowY: 'auto', paddingRight: 4 }}>
               {filteredVerseWords.map(token => {
                 const isSelected = selectedItem?.id === token.id;
@@ -309,7 +345,7 @@ export default function App() {
           </div>
         )}
 
-        {/* RIGHT PANE (SHARED ACROSS BOTH TABS): Full Semantic Translation, Meaning, Grammar Lens & Relational Direction */}
+        {/* RIGHT PANE: Full Semantic Translation, Meaning, Grammar Lens & Relational Direction */}
         {selectedItem && (
           <div style={{ background: '#FFF', border: '1px solid #D6CEBE', borderTop: '4px solid #B8860B', borderRadius: 6, padding: 18 }}>
             <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase', marginBottom: 4 }}>
@@ -324,26 +360,22 @@ export default function App() {
               </span>
             </div>
 
-            {/* 1. Relational Direction Badge */}
             <div style={{ marginTop: 10, display: 'inline-block', background: '#FDF5DF', border: '1px solid #D9B65B', padding: '5px 12px', borderRadius: 4, fontSize: 13, fontWeight: 'bold', color: '#7A5404' }}>
               Relational Direction: {selectedItem.relational_direction}
             </div>
 
-            {/* 2. Core & Extended Meaning */}
             <div style={{ marginTop: 14 }}>
               <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#5C584F', textTransform: 'uppercase' }}>Core Meaning</div>
               <p style={{ fontSize: 16, fontWeight: 'bold', margin: '4px 0' }}>{selectedItem.core_meaning}</p>
               <p style={{ fontSize: 14, color: '#3D4650', margin: '0 0 12px 0', lineHeight: 1.5 }}>{selectedItem.extended_definition}</p>
             </div>
 
-            {/* 3. Grammar Lens */}
             {selectedItem.grammar_label && (
               <div style={{ background: '#F2ECE0', padding: 11, borderRadius: 4, marginBottom: 14, fontSize: 13 }}>
                 <strong>Grammar Lens ({selectedItem.grammar_label}):</strong> {selectedItem.plain_grammar_note}
               </div>
             )}
 
-            {/* Hebrew <-> Greek Septuagint Bridge */}
             {selectedItem.bridge_lemma && (
               <div style={{ background: '#EEF5F5', borderLeft: '3px solid #1F6E6E', padding: 10, borderRadius: 4, marginBottom: 14, fontSize: 13 }}>
                 <strong>Hebrew &harr; Greek Septuagint Bridge ({selectedItem.lxx_bridge_id}):</strong><br />
@@ -351,7 +383,6 @@ export default function App() {
               </div>
             )}
 
-            {/* 4. All Possible English Translations (Fan-Out) */}
             <h4 style={{ fontSize: 12, fontFamily: 'sans-serif', textTransform: 'uppercase', margin: '0 0 8px 0', color: '#1E2D3D' }}>
               All Possible English Translations (Semantic Fan-Out):
             </h4>
