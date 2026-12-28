@@ -494,6 +494,68 @@ export default {
           } else {
             matchingIds = indexRows.map(r => r.strongs_id);
           }
+        }// 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser
+    if (url.pathname === '/api/lexicon') {
+      const lang = url.searchParams.get('lang') || 'Greek';
+      const letter = (url.searchParams.get('letter') || '').trim();
+      const q = (url.searchParams.get('q') || '').trim();
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+      const pageSize = Math.min(60, Math.max(1, parseInt(url.searchParams.get('pageSize') || '30', 10)));
+
+      try {
+        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+        if (!sql) {
+          return new Response(JSON.stringify({ entries: [], totalEntries: 0, page: 1, pageSize, totalPages: 1 }), {
+            headers: { 'Content-Type': 'application/json' }
+          });
+        }
+
+        let matchingIds = [];
+        const indexRows = await sql`
+          SELECT strongs_id, lemma, transliteration, core_meaning
+          FROM lexicon_roots
+          WHERE language = ${lang}
+          ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
+        `;
+
+        if (q) {
+          const ql = q.toLowerCase().trim();
+          const qNormGreek = normalizeGreek(ql);
+          const qNormHeb = stripHebrewPoints(q.trim());
+
+          matchingIds = indexRows
+            .filter(r => {
+              const idLow = (r.strongs_id || '').toLowerCase();
+              const numOnly = idLow.replace(/^[gh]/, '');
+              const transLow = (r.transliteration || '').toLowerCase();
+              const meanLow = (r.core_meaning || '').toLowerCase();
+              const lemmaRaw = r.lemma || '';
+              const lemmaNorm = lang === 'Greek' ? normalizeGreek(lemmaRaw) : stripHebrewPoints(lemmaRaw);
+
+              return (
+                idLow.includes(ql) ||
+                numOnly === ql ||
+                transLow.includes(ql) ||
+                meanLow.includes(ql) ||
+                lemmaRaw.includes(q.trim()) ||
+                (lang === 'Greek' ? lemmaNorm.includes(qNormGreek) : lemmaNorm.includes(qNormHeb))
+              );
+            })
+            .map(r => r.strongs_id);
+        } else if (letter) {
+          if (lang === 'Greek') {
+            const target = normalizeGreek(letter);
+            matchingIds = indexRows
+              .filter(r => normalizeGreek(r.lemma).replace(/^[^α-ω]+/, '').startsWith(target))
+              .map(r => r.strongs_id);
+          } else {
+            const target = stripHebrewPoints(letter);
+            matchingIds = indexRows
+              .filter(r => stripHebrewPoints(r.lemma).replace(/^[^\u05D0-\u05EA]+/, '').startsWith(target))
+              .map(r => r.strongs_id);
+          }
+        } else {
+          matchingIds = indexRows.map(r => r.strongs_id);
         }
 
         const totalEntries = matchingIds.length;
@@ -506,12 +568,12 @@ export default {
         let pageGlosses = [];
         if (pageIds.length > 0) {
           pageRows = await sql`
-  SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-  FROM lexicon_roots lr
-  LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-  WHERE lr.strongs_id = ANY(${pageIds})
-  ORDER BY LENGTH(lr.strongs_id) ASC, lr.strongs_id ASC
-`;
+            SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
+            FROM lexicon_roots lr
+            LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
+            WHERE lr.strongs_id = ANY(${pageIds})
+            ORDER BY LENGTH(lr.strongs_id) ASC, lr.strongs_id ASC
+          `;
           pageGlosses = await sql`
             SELECT * FROM gloss_fanout
             WHERE strongs_id = ANY(${pageIds})
