@@ -3,22 +3,49 @@ import React, { useState, useEffect } from 'react';
 const BOOKS = [
   { code: 'GEN', name: 'Genesis', chapters: 50 },
   { code: 'EXO', name: 'Exodus', chapters: 40 },
+  { code: 'LEV', name: 'Leviticus', chapters: 27 },
+  { code: 'NUM', name: 'Numbers', chapters: 36 },
+  { code: 'DEU', name: 'Deuteronomy', chapters: 34 },
+  { code: 'JOS', name: 'Joshua', chapters: 24 },
+  { code: 'JDG', name: 'Judges', chapters: 21 },
   { code: 'RUT', name: 'Ruth', chapters: 4 },
+  { code: '1SA', name: '1 Samuel', chapters: 31 },
+  { code: '2SA', name: '2 Samuel', chapters: 24 },
+  { code: '1KI', name: '1 Kings', chapters: 22 },
+  { code: '2KI', name: '2 Kings', chapters: 25 },
   { code: 'JOB', name: 'Job', chapters: 42 },
   { code: 'PSA', name: 'Psalms', chapters: 150 },
   { code: 'PROV', name: 'Proverbs', chapters: 31 },
+  { code: 'ECC', name: 'Ecclesiastes', chapters: 12 },
   { code: 'ISA', name: 'Isaiah', chapters: 66 },
+  { code: 'JER', name: 'Jeremiah', chapters: 52 },
   { code: 'MAT', name: 'Matthew', chapters: 28 },
+  { code: 'MRK', name: 'Mark', chapters: 16 },
+  { code: 'LUK', name: 'Luke', chapters: 24 },
   { code: 'JHN', name: 'John', chapters: 21 },
+  { code: 'ACT', name: 'Acts', chapters: 28 },
   { code: 'ROM', name: 'Romans', chapters: 16 },
+  { code: '1CO', name: '1 Corinthians', chapters: 16 },
+  { code: '2CO', name: '2 Corinthians', chapters: 13 },
   { code: 'GAL', name: 'Galatians', chapters: 6 },
   { code: 'EPH', name: 'Ephesians', chapters: 6 },
+  { code: 'PHP', name: 'Philippians', chapters: 4 },
+  { code: 'COL', name: 'Colossians', chapters: 4 },
+  { code: '1TH', name: '1 Thessalonians', chapters: 5 },
+  { code: '2TH', name: '2 Thessalonians', chapters: 3 },
+  { code: '1TI', name: '1 Timothy', chapters: 6 },
+  { code: '2TI', name: '2 Timothy', chapters: 4 },
+  { code: 'TIT', name: 'Titus', chapters: 3 },
   { code: 'HEB', name: 'Hebrews', chapters: 13 },
-  { code: 'JAS', name: 'James', chapters: 5 }
+  { code: 'JAS', name: 'James', chapters: 5 },
+  { code: '1PE', name: '1 Peter', chapters: 5 },
+  { code: '1JN', name: '1 John', chapters: 5 },
+  { code: 'REV', name: 'Revelation', chapters: 22 }
 ];
 
 const GREEK_ALPHABET = ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', 'κ', 'λ', 'μ', 'ν', 'ξ', 'ο', 'π', 'ρ', 'σ', 'τ', 'υ', 'φ', 'χ', 'ψ', 'ω'];
 const HEBREW_ALPHABET = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת'];
+const ITEMS_PER_PAGE = 30;
 
 export default function App() {
   const [view, setView] = useState('reader'); // 'reader' | 'lexicon'
@@ -37,6 +64,11 @@ export default function App() {
   const [lexSearch, setLexSearch] = useState('');
   const [lexEntries, setLexEntries] = useState([]);
   const [loadingLex, setLoadingLex] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+
+  // Bulk Importer State
+  const [bulkStatus, setBulkStatus] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -46,18 +78,27 @@ export default function App() {
       .then(json => {
         if (active && json.verse) {
           setParallelData(json);
-          const firstRich = json.greekTokens?.find(t => t.gloss_fanout?.length > 0) || json.greekTokens?.[0] || null;
+          const firstRich =
+            json.greekTokens?.find(t => t.gloss_fanout?.length > 0) ||
+            json.hebrewTokens?.find(t => t.gloss_fanout?.length > 0) ||
+            json.greekTokens?.[0] ||
+            null;
           setSelectedWord(firstRich);
         }
       })
-      .finally(() => { if (active) setLoadingVerse(false); });
-    return () => { active = false; };
+      .finally(() => {
+        if (active) setLoadingVerse(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [bookCode, chapter, verse]);
 
   useEffect(() => {
     if (view !== 'lexicon') return;
     let active = true;
     setLoadingLex(true);
+    setCurrentPage(1);
     const params = new URLSearchParams({
       lang: lexLang,
       letter: lexSearch ? '' : selectedLetter,
@@ -68,9 +109,41 @@ export default function App() {
       .then(json => {
         if (active && json.entries) setLexEntries(json.entries);
       })
-      .finally(() => { if (active) setLoadingLex(false); });
-    return () => { active = false; };
+      .finally(() => {
+        if (active) setLoadingLex(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [view, lexLang, selectedLetter, lexSearch]);
+
+  const runBulkImport = async () => {
+    if (isImporting) return;
+    setIsImporting(true);
+    try {
+      for (const lang of ['Greek', 'Hebrew']) {
+        let offset = 0;
+        let done = false;
+        while (!done) {
+          setBulkStatus(`Importing ${lang} Strong's entries (${offset} loaded)...`);
+          const res = await fetch(`/api/bulk-seed?lang=${lang}&offset=${offset}&limit=500`, {
+            method: 'POST'
+          });
+          const json = await res.json();
+          if (!res.ok) throw new Error(json.error || 'Import failed');
+          offset = json.nextOffset;
+          done = json.done;
+          setBulkStatus(`Importing ${lang}: ${offset} / ${json.totalAvailable} entries...`);
+        }
+      }
+      setBulkStatus('Complete! All 14,298 Strong’s Greek & Hebrew entries loaded into Neon.');
+      setSelectedLetter(lexLang === 'Greek' ? 'α' : 'א');
+    } catch (err) {
+      setBulkStatus(`Import Error: ${err.message}`);
+    } finally {
+      setIsImporting(false);
+    }
+  };
 
   const openCardInRadialWeb = entry => {
     setSelectedWord({
@@ -82,13 +155,29 @@ export default function App() {
   };
 
   const currentBookObj = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
-  const glossSpokes = selectedWord?.gloss_fanout?.length > 0
-    ? selectedWord.gloss_fanout
-    : (selectedWord?.core_meaning || '').split(/[,;]/).map(s => s.trim()).filter(Boolean).map(g => ({
-        english_gloss: g,
-        occurrence_count: 1,
-        usage_note: selectedWord?.extended_definition?.slice(0, 75) || ''
-      }));
+  const glossSpokes =
+    selectedWord?.gloss_fanout?.length > 0
+      ? selectedWord.gloss_fanout
+      : (selectedWord?.core_meaning || '')
+          .split(/[,;]/)
+          .map(s => s.trim())
+          .filter(Boolean)
+          .map(g => ({
+            english_gloss: g,
+            occurrence_count: 1,
+            usage_note: selectedWord?.extended_definition?.slice(0, 75) || ''
+          }));
+
+  const halfSpokes = Math.ceil(glossSpokes.length / 2);
+  const leftSpokes = glossSpokes.slice(0, halfSpokes);
+  const rightSpokes = glossSpokes.slice(halfSpokes);
+
+  // Pagination calculations for Alphabetical Lexicon
+  const totalPages = Math.max(1, Math.ceil(lexEntries.length / ITEMS_PER_PAGE));
+  const paginatedEntries = lexEntries.slice(
+    (currentPage - 1) * ITEMS_PER_PAGE,
+    currentPage * ITEMS_PER_PAGE
+  );
 
   return (
     <div style={{ maxWidth: 1280, margin: '0 auto', padding: '18px 20px', background: '#FAF8F2', minHeight: '100vh', color: '#1E2D3D', fontFamily: 'Georgia, serif' }}>
@@ -103,7 +192,7 @@ export default function App() {
           </h1>
         </div>
 
-        <div style={{ display: 'flex', gap: 8 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button
             onClick={() => setView('reader')}
             style={{
@@ -146,17 +235,45 @@ export default function App() {
         <div>
           {/* Scripture Selector Bar */}
           <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderRadius: 8, padding: '10px 14px', marginBottom: 16, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span style={{ fontSize: 12, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase' }}>Select Passage:</span>
-            <select value={bookCode} onChange={e => { setBookCode(e.target.value); setChapter(1); setVerse(1); }} style={{ padding: '7px 10px', borderRadius: 5, border: '1px solid #C8BFA8', fontSize: 14, fontFamily: 'Georgia, serif' }}>
-              {BOOKS.map(b => <option key={b.code} value={b.code}>{b.name}</option>)}
+            <span style={{ fontSize: 12, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', textTransform: 'uppercase' }}>
+              Select Passage:
+            </span>
+            <select
+              value={bookCode}
+              onChange={e => {
+                setBookCode(e.target.value);
+                setChapter(1);
+                setVerse(1);
+              }}
+              style={{ padding: '7px 10px', borderRadius: 5, border: '1px solid #C8BFA8', fontSize: 14, fontFamily: 'Georgia, serif' }}
+            >
+              {BOOKS.map(b => (
+                <option key={b.code} value={b.code}>
+                  {b.name}
+                </option>
+              ))}
             </select>
             <label style={{ fontSize: 13, fontFamily: 'sans-serif' }}>
               Ch:{' '}
-              <input type="number" min={1} max={currentBookObj.chapters} value={chapter} onChange={e => setChapter(Math.max(1, Number(e.target.value)))} style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }} />
+              <input
+                type="number"
+                min={1}
+                max={currentBookObj.chapters}
+                value={chapter}
+                onChange={e => setChapter(Math.max(1, Number(e.target.value)))}
+                style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }}
+              />
             </label>
             <label style={{ fontSize: 13, fontFamily: 'sans-serif' }}>
               Vs:{' '}
-              <input type="number" min={1} max={176} value={verse} onChange={e => setVerse(Math.max(1, Number(e.target.value)))} style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }} />
+              <input
+                type="number"
+                min={1}
+                max={176}
+                value={verse}
+                onChange={e => setVerse(Math.max(1, Number(e.target.value)))}
+                style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }}
+              />
             </label>
 
             {/* Quick Preset Verses */}
@@ -170,7 +287,11 @@ export default function App() {
               ].map(p => (
                 <button
                   key={p.label}
-                  onClick={() => { setBookCode(p.b); setChapter(p.c); setVerse(p.v); }}
+                  onClick={() => {
+                    setBookCode(p.b);
+                    setChapter(p.c);
+                    setVerse(p.v);
+                  }}
                   style={{
                     padding: '4px 10px',
                     borderRadius: 14,
@@ -187,7 +308,11 @@ export default function App() {
             </div>
           </div>
 
-          {loadingVerse && <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 13 }}>Loading parallel texts...</div>}
+          {loadingVerse && (
+            <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 13, color: '#8A6205' }}>
+              Loading parallel English, Greek &amp; Hebrew texts...
+            </div>
+          )}
 
           {/* THREE SIDE-BY-SIDE COLUMNS: ENGLISH | GREEK | HEBREW */}
           {parallelData?.verse && (
@@ -254,31 +379,35 @@ export default function App() {
                   3. Hebrew ({parallelData.verse.testament === 'OT' ? 'Original WLC' : 'Delitzsch NT'}) &bull; Tap a Word
                 </div>
                 <div dir="rtl" style={{ fontSize: 23, lineHeight: 1.9, display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                  {parallelData.hebrewTokens?.length > 0 ? parallelData.hebrewTokens.map(ht => {
-                    const active = selectedWord?.id === ht.id || selectedWord?.strongs_id === ht.strongs_id;
-                    return (
-                      <span
-                        key={ht.id}
-                        onClick={() => setSelectedWord(ht)}
-                        style={{
-                          padding: '2px 7px',
-                          borderRadius: 4,
-                          cursor: 'pointer',
-                          background: active ? '#F5D36C' : '#EEF5F5',
-                          borderBottom: '2px solid #1F6E6E',
-                          fontWeight: active ? 'bold' : 'normal'
-                        }}
-                      >
-                        {ht.word}
-                      </span>
-                    );
-                  }) : <span>{parallelData.verse.hebrew_text}</span>}
+                  {parallelData.hebrewTokens?.length > 0 ? (
+                    parallelData.hebrewTokens.map(ht => {
+                      const active = selectedWord?.id === ht.id || selectedWord?.strongs_id === ht.strongs_id;
+                      return (
+                        <span
+                          key={ht.id}
+                          onClick={() => setSelectedWord(ht)}
+                          style={{
+                            padding: '2px 7px',
+                            borderRadius: 4,
+                            cursor: 'pointer',
+                            background: active ? '#F5D36C' : '#EEF5F5',
+                            borderBottom: '2px solid #1F6E6E',
+                            fontWeight: active ? 'bold' : 'normal'
+                          }}
+                        >
+                          {ht.word}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span>{parallelData.verse.hebrew_text}</span>
+                  )}
                 </div>
               </div>
             </div>
           )}
 
-          {/* RADIAL SEMANTIC WEB + RELATIONAL & ROOT BREAKDOWN (INSPIRED BY YOUR REST DIAGRAM) */}
+          {/* RADIAL SEMANTIC WEB + RELATIONAL & ROOT BREAKDOWN */}
           {selectedWord && (
             <div style={{ background: '#FAF6EC', border: '2px solid #C5A059', borderRadius: 10, padding: 22 }}>
               <div style={{ textAlign: 'center', marginBottom: 18 }}>
@@ -291,38 +420,43 @@ export default function App() {
               </div>
 
               {/* Hub-and-Spoke Radial Diagram Layout */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 18, alignItems: 'center' }}>
-                {/* Left Spokes: English Translations 1..N */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: 16, alignItems: 'center' }}>
+                {/* Left Spokes */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {glossSpokes.slice(0, Math.ceil(glossSpokes.length / 2)).map((g, i) => (
-                    <div key={i} style={{ background: '#FFF', border: '1.5px solid #B8A88A', borderRadius: 6, padding: '10px 14px', position: 'relative' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 14, color: '#1E2D3D', textTransform: 'uppercase' }}>
-                        <span>&ldquo;{g.english_gloss}&rdquo;</span>
-                        <span style={{ color: '#8A6205', fontSize: 12 }}>{g.occurrence_count}&times;</span>
+                  {leftSpokes.map((g, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <div style={{ flex: 1, background: '#FFF', border: '1.5px solid #B8A88A', borderRadius: 6, padding: '10px 14px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 14, color: '#1E2D3D', textTransform: 'uppercase' }}>
+                          <span>&ldquo;{g.english_gloss}&rdquo;</span>
+                          <span style={{ color: '#8A6205', fontSize: 12 }}>{g.occurrence_count}&times;</span>
+                        </div>
+                        {g.usage_note && <div style={{ fontSize: 12, color: '#4A4842', marginTop: 3 }}>{g.usage_note}</div>}
                       </div>
-                      {g.usage_note && <div style={{ fontSize: 12, color: '#4A4842', marginTop: 3 }}>{g.usage_note}</div>}
+                      <span style={{ fontSize: 18, color: '#8C8577', fontWeight: 'bold' }}>&larr;</span>
                     </div>
                   ))}
                 </div>
 
                 {/* Center Gold Medallion Hub */}
                 <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                  <div style={{
-                    width: 210,
-                    height: 210,
-                    borderRadius: '50%',
-                    background: '#FFFDF8',
-                    border: '6px double #C5A059',
-                    boxShadow: '0 4px 16px rgba(184, 134, 11, 0.18)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    textAlign: 'center',
-                    padding: 16
-                  }}>
+                  <div
+                    style={{
+                      width: 215,
+                      height: 215,
+                      borderRadius: '50%',
+                      background: '#FFFDF8',
+                      border: '6px double #C5A059',
+                      boxShadow: '0 4px 16px rgba(184, 134, 11, 0.18)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      textAlign: 'center',
+                      padding: 16
+                    }}
+                  >
                     <span style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', letterSpacing: 1 }}>
-                      {selectedWord.language.toUpperCase()} ROOT
+                      {(selectedWord.language || 'ORIGINAL').toUpperCase()} ROOT
                     </span>
                     <div style={{ fontSize: 30, fontWeight: 'bold', color: '#1E2D3D', margin: '4px 0' }}>
                       {selectedWord.lemma}
@@ -336,15 +470,18 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Right Spokes: Remaining English Translations */}
+                {/* Right Spokes */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {glossSpokes.slice(Math.ceil(glossSpokes.length / 2)).map((g, i) => (
-                    <div key={i} style={{ background: '#FFF', border: '1.5px solid #B8A88A', borderRadius: 6, padding: '10px 14px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 14, color: '#1E2D3D', textTransform: 'uppercase' }}>
-                        <span>&ldquo;{g.english_gloss}&rdquo;</span>
-                        <span style={{ color: '#8A6205', fontSize: 12 }}>{g.occurrence_count}&times;</span>
+                  {rightSpokes.map((g, i) => (
+                    <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 18, color: '#8C8577', fontWeight: 'bold' }}>&rarr;</span>
+                      <div style={{ flex: 1, background: '#FFF', border: '1.5px solid #B8A88A', borderRadius: 6, padding: '10px 14px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 'bold', fontSize: 14, color: '#1E2D3D', textTransform: 'uppercase' }}>
+                          <span>&ldquo;{g.english_gloss}&rdquo;</span>
+                          <span style={{ color: '#8A6205', fontSize: 12 }}>{g.occurrence_count}&times;</span>
+                        </div>
+                        {g.usage_note && <div style={{ fontSize: 12, color: '#4A4842', marginTop: 3 }}>{g.usage_note}</div>}
                       </div>
-                      {g.usage_note && <div style={{ fontSize: 12, color: '#4A4842', marginTop: 3 }}>{g.usage_note}</div>}
                     </div>
                   ))}
                 </div>
@@ -366,7 +503,9 @@ export default function App() {
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-around', alignItems: 'center', marginTop: 10, gap: 10 }}>
                     <div style={{ textAlign: 'center' }}>
-                      <div style={{ fontSize: 11, fontFamily: 'sans-serif', color: '#5C584F' }}>{selectedWord.language} ({selectedWord.strongs_id})</div>
+                      <div style={{ fontSize: 11, fontFamily: 'sans-serif', color: '#5C584F' }}>
+                        {selectedWord.language} ({selectedWord.strongs_id})
+                      </div>
                       <div style={{ fontSize: 22, fontWeight: 'bold' }}>{selectedWord.lemma}</div>
                       <div style={{ fontSize: 12, fontStyle: 'italic' }}>{selectedWord.transliteration}</div>
                     </div>
@@ -387,10 +526,39 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON (LIKE SCREENSHOTS 2, 3, 4)     */}
+      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON + FULL STRONG'S LOADER         */}
       {/* ================================================================= */}
       {view === 'lexicon' && (
         <div>
+          {/* One-Click Full Strong's Database Loader */}
+          <div style={{ background: '#FDF7E7', border: '1px solid #C5A059', borderRadius: 8, padding: '12px 16px', marginBottom: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <strong style={{ fontSize: 14, color: '#1E2D3D' }}>
+                Full Strong&apos;s Database Loader (G1–G5624 &amp; H1–H8674)
+              </strong>
+              <div style={{ fontSize: 12, color: '#5C584F', fontFamily: 'sans-serif' }}>
+                {bulkStatus || 'Populate every Greek & Hebrew letter with all 14,298 Strong’s entries in Neon PostgreSQL.'}
+              </div>
+            </div>
+            <button
+              onClick={runBulkImport}
+              disabled={isImporting}
+              style={{
+                padding: '9px 16px',
+                borderRadius: 6,
+                border: 'none',
+                background: isImporting ? '#8C8577' : '#1E2D3D',
+                color: '#FFF',
+                fontWeight: 'bold',
+                cursor: isImporting ? 'wait' : 'pointer',
+                fontFamily: 'sans-serif',
+                fontSize: 13
+              }}
+            >
+              {isImporting ? 'Loading Lexicon...' : 'Load All 14,298 Strong’s Entries'}
+            </button>
+          </div>
+
           <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderRadius: 8, padding: 20, marginBottom: 18 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
               <div>
@@ -398,17 +566,21 @@ export default function App() {
                   ORIGINAL LANGUAGE RESOURCES
                 </div>
                 <h2 style={{ margin: '2px 0', fontSize: 24 }}>
-                  {lexLang === 'Greek' ? 'New & Old Testament Greek Lexical Dictionary' : 'Old Testament Hebrew Lexical Dictionary'}
+                  {lexLang === 'Greek' ? 'Old & New Testament Greek Lexical Dictionary' : 'Old Testament Hebrew Lexical Dictionary'}
                 </h2>
                 <div style={{ fontSize: 14, color: '#8A6205', fontWeight: 'bold' }}>
-                  Browse by Letter: &lsquo;{selectedLetter}&rsquo;
+                  {lexSearch ? `Search results for "${lexSearch}"` : `Browse by Letter: '${selectedLetter}'`}
                 </div>
               </div>
 
               {/* Greek vs Hebrew Alphabet Switch */}
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
-                  onClick={() => { setLexLang('Greek'); setSelectedLetter('π'); setLexSearch(''); }}
+                  onClick={() => {
+                    setLexLang('Greek');
+                    setSelectedLetter('π');
+                    setLexSearch('');
+                  }}
                   style={{
                     padding: '8px 16px',
                     borderRadius: 6,
@@ -423,7 +595,11 @@ export default function App() {
                   Greek Alphabet (α–ω)
                 </button>
                 <button
-                  onClick={() => { setLexLang('Hebrew'); setSelectedLetter('ש'); setLexSearch(''); }}
+                  onClick={() => {
+                    setLexLang('Hebrew');
+                    setSelectedLetter('ש');
+                    setLexSearch('');
+                  }}
                   style={{
                     padding: '8px 16px',
                     borderRadius: 6,
@@ -450,7 +626,10 @@ export default function App() {
                 style={{ flex: 1, padding: '10px 14px', borderRadius: 6, border: '1px solid #C8BFA8', fontSize: 15 }}
               />
               {lexSearch && (
-                <button onClick={() => setLexSearch('')} style={{ padding: '10px 16px', background: '#D9A72E', border: 'none', borderRadius: 6, fontWeight: 'bold', cursor: 'pointer' }}>
+                <button
+                  onClick={() => setLexSearch('')}
+                  style={{ padding: '10px 16px', background: '#D9A72E', border: 'none', borderRadius: 6, fontWeight: 'bold', cursor: 'pointer' }}
+                >
                   Clear
                 </button>
               )}
@@ -466,7 +645,10 @@ export default function App() {
                 return (
                   <button
                     key={char}
-                    onClick={() => { setLexSearch(''); setSelectedLetter(char); }}
+                    onClick={() => {
+                      setLexSearch('');
+                      setSelectedLetter(char);
+                    }}
                     style={{
                       width: 40,
                       height: 40,
@@ -487,13 +669,54 @@ export default function App() {
             </div>
           </div>
 
-          {/* Strong's Entry Cards Grid (Matching Screenshots 3 & 4) */}
-          <div style={{ fontSize: 13, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#5C584F', marginBottom: 12 }}>
-            {loadingLex ? 'Loading Strong’s entries...' : `${lexEntries.length} entries found`}
+          {/* Entry Count & Pagination Bar */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14, fontFamily: 'sans-serif', fontSize: 13 }}>
+            <div style={{ fontWeight: 'bold', color: '#5C584F' }}>
+              {loadingLex
+                ? 'Loading Strong’s entries...'
+                : `${lexEntries.length} entries • Page ${currentPage} of ${totalPages}`}
+            </div>
+
+            {totalPages > 1 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  disabled={currentPage === 1}
+                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                  style={{ padding: '5px 10px', borderRadius: 4, border: '1px solid #C8BFA8', background: '#FFF', cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
+                >
+                  &larr; Prev
+                </button>
+                {Array.from({ length: Math.min(totalPages, 8) }, (_, idx) => idx + 1).map(pageNum => (
+                  <button
+                    key={pageNum}
+                    onClick={() => setCurrentPage(pageNum)}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 4,
+                      border: '1px solid #C8BFA8',
+                      background: currentPage === pageNum ? '#5C584F' : '#FFF',
+                      color: currentPage === pageNum ? '#FFF' : '#1E2D3D',
+                      fontWeight: 'bold',
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
+                <button
+                  disabled={currentPage === totalPages}
+                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                  style={{ padding: '5px 10px', borderRadius: 4, border: '1px solid #C8BFA8', background: '#FFF', cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
+                >
+                  Next &rarr;
+                </button>
+              </div>
+            )}
           </div>
 
+          {/* Strong's Entry Cards Grid */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14 }}>
-            {lexEntries.map(entry => (
+            {paginatedEntries.map(entry => (
               <div
                 key={entry.strongs_id}
                 onClick={() => openCardInRadialWeb(entry)}
@@ -505,15 +728,16 @@ export default function App() {
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
-                  justifyContent: 'space-between',
-                  transition: 'box-shadow 0.15s ease'
+                  justifyContent: 'space-between'
                 }}
               >
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
                     <div style={{ display: 'flex', gap: 12, alignItems: 'baseline' }}>
                       <div style={{ textAlign: 'center', borderRight: '1px solid #E5DEC9', paddingRight: 10 }}>
-                        <div style={{ fontSize: 9, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8C8577', letterSpacing: 0.5 }}>STRONG&apos;S</div>
+                        <div style={{ fontSize: 9, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8C8577', letterSpacing: 0.5 }}>
+                          STRONG&apos;S
+                        </div>
                         <div style={{ fontSize: 16, fontWeight: 'bold', color: '#5C584F' }}>{entry.strongs_num}</div>
                       </div>
                       <div>
@@ -534,17 +758,19 @@ export default function App() {
                   </p>
                 </div>
 
-                {/* Bottom Translation Frequency Bar (Matching Screenshot 3 & 4 Footer) */}
+                {/* Bottom Translation Frequency Bar */}
                 <div style={{ borderTop: '1px solid #EFECE6', paddingTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                   <div style={{ fontSize: 12, fontFamily: 'sans-serif', color: '#5C584F' }}>
                     <strong>WEB</strong>{' '}
-                    {entry.gloss_fanout?.length > 0
-                      ? entry.gloss_fanout.map((g, i) => (
-                          <span key={i} style={{ marginRight: 8 }}>
-                            {g.english_gloss} <span style={{ color: '#8A6205' }}>&times;{g.occurrence_count}</span>
-                          </span>
-                        ))
-                      : <span>{entry.core_meaning.split(',')[0]}</span>}
+                    {entry.gloss_fanout?.length > 0 ? (
+                      entry.gloss_fanout.map((g, i) => (
+                        <span key={i} style={{ marginRight: 8 }}>
+                          {g.english_gloss} <span style={{ color: '#8A6205' }}>&times;{g.occurrence_count}</span>
+                        </span>
+                      ))
+                    ) : (
+                      <span>{entry.core_meaning.split(',')[0]}</span>
+                    )}
                   </div>
                   <span style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E' }}>
                     Open Semantic Web &rarr;
