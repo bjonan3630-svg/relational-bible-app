@@ -83,7 +83,7 @@ export default {
         }
 
         // B. Fallback to open Bible API for any other verse in the 66 books
-        const apiRes = await fetch(`https://bible-api.com{encodeURIComponent(rawRef)}?translation=web`);
+        const apiRes = await fetch('https://bible-api.com' + encodeURIComponent(rawRef) + '?translation=web');
         if (!apiRes.ok) {
           return new Response(JSON.stringify({ error: `Could not find scripture "${rawRef}". Try e.g. "John 3:16" or "Proverbs 3:5".` }), {
             status: 404,
