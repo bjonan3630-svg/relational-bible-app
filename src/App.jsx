@@ -47,6 +47,20 @@ const GREEK_ALPHABET = ['α', 'β', 'γ', 'δ', 'ε', 'ζ', 'η', 'θ', 'ι', '�
 const HEBREW_ALPHABET = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ז', 'ח', 'ט', 'י', 'כ', 'ל', 'מ', 'נ', 'ס', 'ע', 'פ', 'צ', 'ק', 'ר', 'ש', 'ת'];
 const ITEMS_PER_PAGE = 30;
 
+// Builds smart page list like [1, 2, 3, 4, '...', 33] matching your reference screenshot
+function buildPageNumbers(current, total) {
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+  if (current <= 4) {
+    return [1, 2, 3, 4, 5, '...', total];
+  }
+  if (current >= total - 3) {
+    return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
+  }
+  return [1, '...', current - 1, current, current + 1, '...', total];
+}
+
 export default function App() {
   const [view, setView] = useState('reader'); // 'reader' | 'lexicon'
 
@@ -60,11 +74,13 @@ export default function App() {
 
   // Alphabetical Lexicon State
   const [lexLang, setLexLang] = useState('Greek');
-  const [selectedLetter, setSelectedLetter] = useState('π');
+  const [selectedLetter, setSelectedLetter] = useState('α');
   const [lexSearch, setLexSearch] = useState('');
   const [lexEntries, setLexEntries] = useState([]);
-  const [loadingLex, setLoadingLex] = useState(false);
+  const [totalEntries, setTotalEntries] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
+  const [loadingLex, setLoadingLex] = useState(false);
 
   // Bulk Importer State
   const [bulkStatus, setBulkStatus] = useState('');
@@ -94,20 +110,31 @@ export default function App() {
     };
   }, [bookCode, chapter, verse]);
 
+  // Reset to Page 1 whenever language, letter, or search query changes
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [lexLang, selectedLetter, lexSearch]);
+
+  // Fetch paginated Strong's entries from Cloudflare Worker
   useEffect(() => {
     if (view !== 'lexicon') return;
     let active = true;
     setLoadingLex(true);
-    setCurrentPage(1);
     const params = new URLSearchParams({
       lang: lexLang,
       letter: lexSearch ? '' : selectedLetter,
-      q: lexSearch
+      q: lexSearch,
+      page: String(currentPage),
+      pageSize: String(ITEMS_PER_PAGE)
     });
     fetch(`/api/lexicon?${params.toString()}`)
       .then(res => res.json())
       .then(json => {
-        if (active && json.entries) setLexEntries(json.entries);
+        if (active && json.entries) {
+          setLexEntries(json.entries);
+          setTotalEntries(json.totalEntries ?? json.entries.length);
+          setTotalPages(json.totalPages ?? 1);
+        }
       })
       .finally(() => {
         if (active) setLoadingLex(false);
@@ -115,7 +142,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [view, lexLang, selectedLetter, lexSearch]);
+  }, [view, lexLang, selectedLetter, lexSearch, currentPage]);
 
   const runBulkImport = async () => {
     if (isImporting) return;
@@ -137,6 +164,7 @@ export default function App() {
         }
       }
       setBulkStatus('Complete! All 14,298 Strong’s Greek & Hebrew entries loaded into Neon.');
+      setCurrentPage(1);
       setSelectedLetter(lexLang === 'Greek' ? 'α' : 'א');
     } catch (err) {
       setBulkStatus(`Import Error: ${err.message}`);
@@ -152,6 +180,12 @@ export default function App() {
       cleanWord: entry.lemma
     });
     setView('reader');
+  };
+
+  const handlePageChange = newPage => {
+    const target = Math.max(1, Math.min(totalPages, newPage));
+    setCurrentPage(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const currentBookObj = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
@@ -171,12 +205,83 @@ export default function App() {
   const halfSpokes = Math.ceil(glossSpokes.length / 2);
   const leftSpokes = glossSpokes.slice(0, halfSpokes);
   const rightSpokes = glossSpokes.slice(halfSpokes);
+  const pageButtons = buildPageNumbers(currentPage, totalPages);
 
-  // Pagination calculations for Alphabetical Lexicon
-  const totalPages = Math.max(1, Math.ceil(lexEntries.length / ITEMS_PER_PAGE));
-  const paginatedEntries = lexEntries.slice(
-    (currentPage - 1) * ITEMS_PER_PAGE,
-    currentPage * ITEMS_PER_PAGE
+  const renderPaginationBar = () => (
+    <div style={{ marginBottom: 14, fontFamily: 'sans-serif' }}>
+      <div style={{ fontSize: 14, color: '#3D4650', marginBottom: 8 }}>
+        {loadingLex ? (
+          'Loading Strong’s entries...'
+        ) : (
+          <>
+            <strong>{totalEntries.toLocaleString()}</strong> entries &bull; Page{' '}
+            <strong>{currentPage}</strong> of <strong>{totalPages}</strong>
+          </>
+        )}
+      </div>
+
+      {totalPages > 1 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            disabled={currentPage === 1}
+            onClick={() => handlePageChange(currentPage - 1)}
+            style={{
+              padding: '6px 11px',
+              borderRadius: 4,
+              border: '1px solid #D8CFC0',
+              background: '#FFF',
+              color: currentPage === 1 ? '#B0A898' : '#1E2D3D',
+              cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
+              fontSize: 13
+            }}
+          >
+            &larr; Prev
+          </button>
+
+          {pageButtons.map((item, idx) =>
+            item === '...' ? (
+              <span key={`ellipsis-${idx}`} style={{ padding: '0 6px', color: '#8C8577', fontWeight: 'bold' }}>
+                ...
+              </span>
+            ) : (
+              <button
+                key={item}
+                onClick={() => handlePageChange(item)}
+                style={{
+                  minWidth: 34,
+                  height: 34,
+                  borderRadius: 4,
+                  border: '1px solid #C8BFA8',
+                  background: currentPage === item ? '#63686E' : '#EAE6DF',
+                  color: currentPage === item ? '#FFF' : '#1E2D3D',
+                  fontWeight: 'bold',
+                  fontSize: 14,
+                  cursor: 'pointer'
+                }}
+              >
+                {item}
+              </button>
+            )
+          )}
+
+          <button
+            disabled={currentPage === totalPages}
+            onClick={() => handlePageChange(currentPage + 1)}
+            style={{
+              padding: '6px 11px',
+              borderRadius: 4,
+              border: '1px solid #D8CFC0',
+              background: '#FFF',
+              color: currentPage === totalPages ? '#B0A898' : '#1E2D3D',
+              cursor: currentPage === totalPages ? 'not-allowed' : 'pointer',
+              fontSize: 13
+            }}
+          >
+            Next &rarr;
+          </button>
+        </div>
+      )}
+    </div>
   );
 
   return (
@@ -526,7 +631,7 @@ export default function App() {
       )}
 
       {/* ================================================================= */}
-      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON + FULL STRONG'S LOADER         */}
+      {/* VIEW 2: ALPHABETICAL BIBLE LEXICON + PAGINATION (1 2 3 4 ... 33)  */}
       {/* ================================================================= */}
       {view === 'lexicon' && (
         <div>
@@ -578,7 +683,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setLexLang('Greek');
-                    setSelectedLetter('π');
+                    setSelectedLetter('α');
                     setLexSearch('');
                   }}
                   style={{
@@ -597,7 +702,7 @@ export default function App() {
                 <button
                   onClick={() => {
                     setLexLang('Hebrew');
-                    setSelectedLetter('ש');
+                    setSelectedLetter('א');
                     setLexSearch('');
                   }}
                   style={{
@@ -669,54 +774,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Entry Count & Pagination Bar */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14, fontFamily: 'sans-serif', fontSize: 13 }}>
-            <div style={{ fontWeight: 'bold', color: '#5C584F' }}>
-              {loadingLex
-                ? 'Loading Strong’s entries...'
-                : `${lexEntries.length} entries • Page ${currentPage} of ${totalPages}`}
-            </div>
-
-            {totalPages > 1 && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  disabled={currentPage === 1}
-                  onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                  style={{ padding: '5px 10px', borderRadius: 4, border: '1px solid #C8BFA8', background: '#FFF', cursor: currentPage === 1 ? 'not-allowed' : 'pointer' }}
-                >
-                  &larr; Prev
-                </button>
-                {Array.from({ length: Math.min(totalPages, 8) }, (_, idx) => idx + 1).map(pageNum => (
-                  <button
-                    key={pageNum}
-                    onClick={() => setCurrentPage(pageNum)}
-                    style={{
-                      padding: '5px 10px',
-                      borderRadius: 4,
-                      border: '1px solid #C8BFA8',
-                      background: currentPage === pageNum ? '#5C584F' : '#FFF',
-                      color: currentPage === pageNum ? '#FFF' : '#1E2D3D',
-                      fontWeight: 'bold',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {pageNum}
-                  </button>
-                ))}
-                <button
-                  disabled={currentPage === totalPages}
-                  onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                  style={{ padding: '5px 10px', borderRadius: 4, border: '1px solid #C8BFA8', background: '#FFF', cursor: currentPage === totalPages ? 'not-allowed' : 'pointer' }}
-                >
-                  Next &rarr;
-                </button>
-              </div>
-            )}
-          </div>
+          {/* Top Pagination Bar (Matching Reference Screenshot: "962 entries • Page 1 of 33" + [1] [2] [3] [4] ... [33]) */}
+          {renderPaginationBar()}
 
           {/* Strong's Entry Cards Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14 }}>
-            {paginatedEntries.map(entry => (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 14, marginBottom: 18 }}>
+            {lexEntries.map(entry => (
               <div
                 key={entry.strongs_id}
                 onClick={() => openCardInRadialWeb(entry)}
@@ -779,6 +842,9 @@ export default function App() {
               </div>
             ))}
           </div>
+
+          {/* Bottom Pagination Bar */}
+          {totalPages > 1 && renderPaginationBar()}
         </div>
       )}
     </div>
