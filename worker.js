@@ -253,7 +253,7 @@ export default {
           for (const rule of declensionRules) {
             if (rule.strip.test(norm)) {
               const base = norm.replace(rule.strip, '');
-              if (base.length >= 3) {
+              if (base.length >= 1) {
                 for (const ending of rule.add) {
                   if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
                 }
