@@ -311,47 +311,111 @@ export default {
       }
     }
 
-    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser (/api/lexicon?lang=Greek&letter=α&q=...)
-    if (url.pathname === '/api/lexicon') {
-      const lang = url.searchParams.get('lang') || 'Greek';
-      const letter = (url.searchParams.get('letter') || '').trim();
-      const q = (url.searchParams.get('q') || '').trim();
+    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser with Server-Side Pagination
+  if (url.pathname === '/api/lexicon') {
+    const lang = url.searchParams.get('lang') || 'Greek';
+    const letter = (url.searchParams.get('letter') || '').trim();
+    const q = (url.searchParams.get('q') || '').trim();
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+    const pageSize = Math.min(60, Math.max(1, parseInt(url.searchParams.get('pageSize') || '30', 10)));
 
-      try {
-        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-        let roots = [];
-        let glosses = [];
+    try {
+      const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+      let roots = [];
+      let glosses = [];
 
-        if (sql) {
-          roots = await sql`
-            SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-            FROM lexicon_roots lr
-            LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-            WHERE lr.language = ${lang}
-            ORDER BY CAST(SUBSTRING(lr.strongs_id FROM 2) AS INTEGER) ASC
-          `;
-          glosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
+      if (sql) {
+        roots = await sql`
+          SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
+          FROM lexicon_roots lr
+          LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
+          WHERE lr.language = ${lang}
+          ORDER BY CAST(SUBSTRING(lr.strongs_id FROM 2) AS INTEGER) ASC
+        `;
+        glosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
+      }
+
+      let filtered = roots;
+      if (q) {
+        const ql = q.toLowerCase();
+        filtered = roots.filter(r =>
+          r.strongs_id.toLowerCase().includes(ql) ||
+          r.transliteration.toLowerCase().includes(ql) ||
+          r.core_meaning.toLowerCase().includes(ql) ||
+          r.lemma.includes(q)
+        );
+      } else if (letter) {
+        if (lang === 'Greek') {
+          const target = normalizeGreek(letter);
+          filtered = roots.filter(r => normalizeGreek(r.lemma).startsWith(target));
+        } else {
+          const target = stripHebrewPoints(letter);
+          filtered = roots.filter(r => stripHebrewPoints(r.lemma).startsWith(target));
         }
+      }
 
-        // Filter by search query or starting Greek/Hebrew letter
-        let filtered = roots;
-        if (q) {
-          const ql = q.toLowerCase();
-          filtered = roots.filter(r =>
-            r.strongs_id.toLowerCase().includes(ql) ||
-            r.transliteration.toLowerCase().includes(ql) ||
-            r.core_meaning.toLowerCase().includes(ql) ||
-            r.lemma.includes(q)
-          );
-        } else if (letter) {
-          if (lang === 'Greek') {
-            const target = normalizeGreek(letter);
-            filtered = roots.filter(r => normalizeGreek(r.lemma).startsWith(target));
-          } else {
-            const target = stripHebrewPoints(letter);
-            filtered = roots.filter(r => stripHebrewPoints(r.lemma).startsWith(target));
-          }
+      // Fallback to Bolls Dictionary if Neon hasn't been bulk-seeded yet
+      if ((q || letter) && filtered.length < 6) {
+        const dictQuery = q || letter;
+        const dictHits = await fetchBollsDictionary(dictQuery);
+        for (const item of dictHits.slice(0, 30)) {
+          const sId = item.topic || item.strongs || '';
+          const isTargetLang = lang === 'Greek' ? sId.startsWith('G') : sId.startsWith('H');
+          if (!sId || !isTargetLang || filtered.some(f => f.strongs_id === sId)) continue;
+
+          const cleanDef = stripHtml(item.definition || '');
+          const shortGlosses = (item.short_definition || cleanDef.split('.')[0] || '')
+            .split(/[,;]/)
+            .map(s => s.trim())
+            .filter(s => s.length >= 2 && s.length <= 32)
+            .slice(0, 5);
+
+          filtered.push({
+            strongs_id: sId,
+            language: lang,
+            lemma: item.lexeme || dictQuery,
+            transliteration: item.transliteration || sId,
+            core_meaning: shortGlosses.join(', ') || cleanDef.slice(0, 80),
+            extended_definition: cleanDef.slice(0, 380),
+            relational_direction: 'Contextual',
+            gloss_fanout: shortGlosses.map(g => ({
+              english_gloss: g,
+              occurrence_count: 1,
+              usage_note: `Lexical gloss for ${item.lexeme || sId}`
+            }))
+          });
         }
+      }
+
+      const totalEntries = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(totalEntries / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const startIdx = (safePage - 1) * pageSize;
+      const pageSlice = filtered.slice(startIdx, startIdx + pageSize);
+
+      const enriched = pageSlice.map(r => ({
+        ...r,
+        strongs_num: r.strongs_id.replace(/^[GH]/, ''),
+        gloss_fanout: r.gloss_fanout || glosses.filter(g => g.strongs_id === r.strongs_id)
+      }));
+
+      return new Response(
+        JSON.stringify({
+          entries: enriched,
+          totalEntries,
+          page: safePage,
+          pageSize,
+          totalPages
+        }),
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  }
 
         // Also query Bolls Dictionary if user searched or clicked a letter with few Neon entries
         if ((q || letter) && filtered.length < 6) {
