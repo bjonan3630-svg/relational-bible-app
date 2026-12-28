@@ -312,17 +312,31 @@ export default function App() {
               </div>
 
               <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #1F6E6E', borderRadius: 6, padding: 16 }}>
-                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>3. Hebrew ({parallelData.verse.testament === 'OT' ? 'Original WLC' : 'Delitzsch NT'}) &bull; Tap a Word</div>
-                <div dir="rtl" style={{ fontSize: 23, lineHeight: 1.9, display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                  {parallelData.hebrewTokens?.length > 0 ? parallelData.hebrewTokens.map(ht => {
-                    const active = selectedWord?.id === ht.id || selectedWord?.strongs_id === ht.strongs_id;
-                    return (
-                      <span key={ht.id} onClick={() => setSelectedWord(ht)} style={{ padding: '2px 7px', borderRadius: 4, cursor: 'pointer', background: active ? '#F5D36C' : '#EEF5F5', borderBottom: '2px solid #1F6E6E', fontWeight: active ? 'bold' : 'normal' }}>
-                        {ht.word}
-                      </span>
-                    );
-                  }) : <span>{parallelData.verse.hebrew_text}</span>}
-                </div>
+                <div style={{ fontSize: 20, lineHeight: 1.85, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {parallelData.greekTokens?.length > 0 ? (
+                 parallelData.greekTokens.map(gt => {
+       const active = selectedWord?.id === gt.id || selectedWord?.strongs_id === gt.strongs_id;
+       return (
+        <span
+          key={gt.id}
+          onClick={() => setSelectedWord(gt)}
+          style={{
+            padding: '2px 7px',
+            borderRadius: 4,
+            cursor: 'pointer',
+            background: active ? '#F5D36C' : '#F2F4F7',
+            borderBottom: '2px solid #1E2D3D',
+            fontWeight: active ? 'bold' : 'normal'
+          }}
+        >
+          {gt.word}
+        </span>
+      );
+    })
+  ) : (
+    <span>{parallelData.verse.greek_text}</span>
+  )}
+</div>
               </div>
             </div>
           )}
