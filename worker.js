@@ -95,7 +95,9 @@ function stripHtml(text) {
 
 async function fetchBollsVerse(translation, bookId, chapter, verseNum) {
   try {
-    const res = await fetch(`https://bolls.life{translation}/${bookId}/${chapter}/`);
+    const u = new URL('https://bolls.life');
+    u.pathname = '/get-text/' + translation + '/' + bookId + '/' + chapter + '/';
+    const res = await fetch(u.toString());
     if (!res.ok) return '';
     const arr = await res.json();
     const found = Array.isArray(arr) ? arr.find(v => Number(v.verse) === Number(verseNum)) : null;
