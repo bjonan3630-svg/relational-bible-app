@@ -117,27 +117,36 @@ async function fetchFirstAvailable(codes, bId, ch, vs) {
   return '';
 }
 
-// Fetches full 66-book Hebrew Bible (WLC for OT + Delitzsch/Modern Hebrew for NT) from open-source GitHub Bible JSON
-let cachedHebrewBible = null;
+// Fetches full 66-book Hebrew Bible (WLC for OT + Delitzsch Hebrew NT for NT)
+let cachedHebrewNT = null;
 async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
   if (bookId <= 39) {
-    const wlc = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, chapter, verseNum);
-    if (wlc) return wlc;
+    return await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, chapter, verseNum);
   }
+
+  // Try Bolls.life Hebrew NT editions first
+  const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, chapter, verseNum);
+  if (bollsHebNt) return bollsHebNt;
+
+  // Fallback to open-source Delitzsch Hebrew New Testament JSON (books 40..66)
   try {
-    if (!cachedHebrewBible) {
+    if (!cachedHebrewNT) {
       const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-      u.pathname = '/thiagobodruk/bible/master/json/he_modern.json';
+      u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
       const res = await fetch(u.toString());
       if (res.ok) {
-        const raw = await res.text();
-        cachedHebrewBible = JSON.parse(raw.replace(/^\uFEFF/, ''));
+        cachedHebrewNT = await res.json();
       }
     }
-    if (Array.isArray(cachedHebrewBible)) {
-      const bookObj = cachedHebrewBible[bookId - 1];
-      const verseText = bookObj?.chapters?.[chapter - 1]?.[verseNum - 1];
-      if (verseText) return verseText;
+    const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
+    if (Array.isArray(booksArr)) {
+      const bookObj = booksArr.find(b => Number(b.id || b.book_number) === Number(bookId)) || booksArr[bookId - 40];
+      const chapObj = bookObj?.chapters?.find(c => Number(c.chapter) === Number(chapter)) || bookObj?.chapters?.[chapter - 1];
+      const versesArr = chapObj?.verses || chapObj;
+      if (Array.isArray(versesArr)) {
+        const vObj = versesArr.find(v => Number(v.verse) === Number(verseNum)) || versesArr[verseNum - 1];
+        return typeof vObj === 'string' ? vObj : (vObj?.text || '');
+      }
     }
   } catch {
     // ignore fallback errors
@@ -275,7 +284,6 @@ export default {
           });
         };
 
-        // Extract exact <S> tags from KJV for English word mapping
         const kjvTagged = [];
         if (rawKjvStrongs) {
           const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
@@ -481,39 +489,51 @@ export default {
           glossEntries = await sql`SELECT english_gloss FROM gloss_fanout WHERE strongs_id = ${strongsId}`;
         }
 
-        // Build candidate English search terms from this word's exact glosses so Bolls returns relevant verses
-        const candidateTerms = [
-          ...glossEntries.map(g => g.english_gloss.toLowerCase()),
-          ...(rootEntry?.core_meaning || '').toLowerCase().split(/[,;]/).map(s => s.trim())
-        ]
-          .map(t => t.replace(/[^a-z\s]/g, '').trim())
-          .filter(t => t.length >= 3);
+        // Gather up to 3 distinct single-word English glosses so multi-translation words find all verses
+        const candidateWords = [
+          ...new Set(
+            [
+              ...glossEntries.map(g => g.english_gloss.toLowerCase()),
+              ...(rootEntry?.core_meaning || '').toLowerCase().split(/[,;]/).map(s => s.trim())
+            ]
+              .flatMap(phrase => phrase.replace(/[^a-z\s]/g, '').trim().split(/\s+/))
+              .filter(w => w.length >= 3 && !['the', 'and', 'for', 'with', 'unto', 'into', 'from', 'that', 'this'].includes(w))
+          )
+        ].slice(0, 3);
 
-        const searchWord = candidateTerms[0] || strongsId;
+        if (candidateWords.length === 0) candidateWords.push(strongsId);
+
         const exactTagPattern = new RegExp(`<S>0*${numOnly}</S>`, 'i');
+        const seenVerseKeys = new Set();
+        const verifiedHits = [];
 
-        const searchUrl = new URL('https://bolls.life');
-        searchUrl.pathname = '/v2/find/KJV';
-        searchUrl.searchParams.set('search', searchWord);
-        searchUrl.searchParams.set('match_case', 'false');
-        searchUrl.searchParams.set('match_whole', 'true');
-        searchUrl.searchParams.set('limit', '500');
-        searchUrl.searchParams.set('page', '1');
+        for (const word of candidateWords) {
+          const searchUrl = new URL('https://bolls.life');
+          searchUrl.pathname = '/v2/find/KJV';
+          searchUrl.searchParams.set('search', word);
+          searchUrl.searchParams.set('match_case', 'false');
+          searchUrl.searchParams.set('match_whole', 'true');
+          searchUrl.searchParams.set('limit', '500');
+          searchUrl.searchParams.set('page', '1');
 
-        let verifiedHits = [];
-        const findRes = await fetch(searchUrl.toString());
-        if (findRes.ok) {
+          const findRes = await fetch(searchUrl.toString());
+          if (!findRes.ok) continue;
           const findJson = await findRes.json();
           const rawResults = Array.isArray(findJson) ? findJson : (findJson.results || []);
 
-          // Strictly verify every candidate verse contains the EXACT Strong's tag <S>numOnly</S> in the right testament
-          verifiedHits = rawResults.filter(item => {
+          for (const item of rawResults) {
             const bId = Number(item.book);
             const rightTestament = isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
-            if (!rightTestament) return false;
-            return exactTagPattern.test(item.text || '');
-          });
+            if (!rightTestament) continue;
+            if (!exactTagPattern.test(item.text || '')) continue;
+            const vKey = `${bId}-${item.chapter}-${item.verse}`;
+            if (seenVerseKeys.has(vKey)) continue;
+            seenVerseKeys.add(vKey);
+            verifiedHits.push(item);
+          }
         }
+
+        verifiedHits.sort((a, b) => Number(a.book) - Number(b.book) || Number(a.chapter) - Number(b.chapter) || Number(a.verse) - Number(b.verse));
 
         const totalOccurrences = verifiedHits.length;
         const totalPages = Math.max(1, Math.ceil(totalOccurrences / pageSize));
