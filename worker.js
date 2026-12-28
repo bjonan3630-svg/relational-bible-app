@@ -506,12 +506,12 @@ export default {
         let pageGlosses = [];
         if (pageIds.length > 0) {
           pageRows = await sql`
-            SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-            FROM lexicon_roots lr
-            LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-            WHERE lr.strongs_id = ANY(${pageIds})
-            ORDER BY CAST(NULLIF(REGEXP_REPLACE(lr.strongs_id, '[^0-9]', '', 'g'), '') AS INTEGER) ASC
-          `;
+  SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
+  FROM lexicon_roots lr
+  LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
+  WHERE lr.strongs_id = ANY(${pageIds})
+  ORDER BY LENGTH(lr.strongs_id) ASC, lr.strongs_id ASC
+`;
           pageGlosses = await sql`
             SELECT * FROM gloss_fanout
             WHERE strongs_id = ANY(${pageIds})
