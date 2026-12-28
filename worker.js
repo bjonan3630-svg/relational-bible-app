@@ -69,6 +69,36 @@ const BOOKS = [
   { id: 66, code: 'REV', name: 'Revelation', test: 'NT' }
 ];
 
+// Normalize Greek accents so inflected words (e.g. πίστεως, χάριτι, σεσῳσμένοι) match their root reliably
+function stripGreekAccents(str) {
+  return (str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+const GREEK_STEM_TO_STRONGS = [
+  { stem: 'πιστεω', strongs: 'G4102', grammar: 'Genitive Singular Feminine — "of/through faith or faithfulness"' },
+  { stem: 'πιστει', strongs: 'G4102', grammar: 'Dative Singular Feminine — "by/in faith or faithfulness"' },
+  { stem: 'πιστι', strongs: 'G4102', grammar: 'Nominative/Accusative Singular Feminine — "faith, trust, covenant loyalty"' },
+  { stem: 'πιστευ', strongs: 'G4100', grammar: 'Active Verb/Participle — ongoing, active trust and reliance' },
+  { stem: 'χαρι', strongs: 'G5485', grammar: 'Dative/Nominative/Accusative — God’s unmerited favor and empowering grace' },
+  { stem: 'σεσωσμ', strongs: 'G4982', grammar: 'Perfect Passive Participle — saved in the past with permanent ongoing results' },
+  { stem: 'σωζ', strongs: 'G4982', grammar: 'Active/Passive Verb — to save, rescue, heal, and make whole' },
+  { stem: 'σωτηρ', strongs: 'G4991', grammar: 'Noun — salvation, deliverance, rescue' },
+  { stem: 'εισ', strongs: 'G1519', grammar: 'Directional Preposition + Accusative — motion into or unto a goal' },
+  { stem: 'προσ', strongs: 'G4314', grammar: 'Directional Preposition + Accusative — motion toward or face-to-face with' },
+  { stem: 'αναπαυ', strongs: 'G373', grammar: 'Verb — to refresh, revive, and give inner rest to the weary' },
+  { stem: 'καταπαυ', strongs: 'G2663', grammar: 'Noun/Verb — settled rest and permanent dwelling place with God' },
+  { stem: 'σαββατισμ', strongs: 'G4520', grammar: 'Noun — celebratory Sabbath rest shared with God' },
+  { stem: 'φοβ', strongs: 'G5401', grammar: 'Noun/Verb — awe-filled reverence and worshipful respect' },
+  { stem: 'αρχ', strongs: 'G746', grammar: 'Noun — origin, foundational principle, firstfruits' },
+  { stem: 'αγαπ', strongs: 'G25', grammar: 'Verb/Noun — self-giving, covenant-loyal love' },
+  { stem: 'θεο', strongs: 'G2316', grammar: 'Noun — God (Creator and Covenant Lord)' },
+  { stem: 'θεου', strongs: 'G2316', grammar: 'Genitive Singular — "of God" (origin, source, or possession)' },
+  { stem: 'δωρον', strongs: 'G1435', grammar: 'Nominative Singular Neuter — a free, unmerited gift' }
+];
+
 function resolveReference(raw) {
   const clean = decodeURIComponent(raw || '').trim();
   const match = clean.match(/^([1-3]?\s*[a-zA-Z]+)\s+(\d+)[:.\s]+(\d+)$/);
@@ -89,7 +119,7 @@ function resolveReference(raw) {
 
 function stripHtml(text) {
   return (text || '')
-    .replace(/<S>(\d+)<\/S>/gi, '$1')
+    .replace(/<S>(\d+)<\/S>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -154,18 +184,48 @@ async function fetchStrongsEntry(strongsId) {
   }
 }
 
-function parseTaggedToken(rawToken, defaultPrefix) {
-  const cleaned = rawToken.replace(/<S>(\d+)<\/S>/gi, '$1').replace(/<[^>]*>/g, '');
-  const match = cleaned.match(/^([^\d.,;·:?!()«»"]+)(\d+)([.,;·:?!()«»"]*)$/);
-  if (match) {
-    return {
-      word: match[1] + (match[3] || ''),
-      cleanWord: match[1],
-      strongsId: `${defaultPrefix}${match[2]}`
-    };
+// Handles both `<S>4102</S>` tags and trailing digits like `πίστεως4102`
+function parseGreekTokensFromRaw(rawText) {
+  if (!rawText) return [];
+  const normalized = rawText
+    .replace(/<S>(\d+)<\/S>/gi, '$1 ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const parts = normalized.split(' ').filter(Boolean);
+  const result = [];
+
+  for (const part of parts) {
+    // Pure digits attached to previous word
+    if (/^\d+$/.test(part) && result.length > 0 && !result[result.length - 1].strongsId) {
+      result[result.length - 1].strongsId = `G${part}`;
+      continue;
+    }
+    const match = part.match(/^([^\d.,;·:?!()«»"]+)(\d+)([.,;·:?!()«»"]*)$/);
+    if (match) {
+      const cleanWord = match[1];
+      const stemMatch = GREEK_STEM_TO_STRONGS.find(s => stripGreekAccents(cleanWord).startsWith(s.stem));
+      result.push({
+        word: cleanWord + (match[3] || ''),
+        cleanWord,
+        strongsId: `G${match[2]}`,
+        inferredGrammar: stemMatch?.grammar || null
+      });
+    } else {
+      const wordOnly = part.replace(/\d+/g, '').trim();
+      const cleanWord = wordOnly.replace(/[.,;·:?!()«»"]/g, '');
+      if (!cleanWord) continue;
+      const stemMatch = GREEK_STEM_TO_STRONGS.find(s => stripGreekAccents(cleanWord).startsWith(s.stem));
+      result.push({
+        word: wordOnly,
+        cleanWord,
+        strongsId: stemMatch?.strongs || null,
+        inferredGrammar: stemMatch?.grammar || null
+      });
+    }
   }
-  const wordOnly = cleaned.replace(/\d+/g, '').trim();
-  return { word: wordOnly, cleanWord: wordOnly.replace(/[.,;·:?!()«»"]/g, ''), strongsId: null };
+  return result;
 }
 
 export default {
@@ -188,7 +248,6 @@ export default {
       try {
         const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
 
-        // Fetch English, Greek (TR/TISCH or LXX), and Hebrew (WLC for OT, DHNT/HNT for NT) in parallel
         const [rawWeb, rawGreekTagged, rawGreekClean, rawHebrew] = await Promise.all([
           fetchBollsRaw('WEB', book.id, chapter, verse),
           book.test === 'OT'
@@ -218,13 +277,8 @@ export default {
           });
         }
 
-        // Parse Greek tokens with Strong's numbers
-        const parsedGreekTokens = (rawGreekTagged || rawGreekClean || '')
-          .split(/\s+/)
-          .filter(Boolean)
-          .map(t => parseTaggedToken(t, 'G'))
-          .filter(t => t.word.length > 0);
-
+        // Parse Greek tokens with both Strong's tag extraction and Greek inflection stem matching
+        const parsedGreekTokens = parseGreekTokensFromRaw(rawGreekTagged || rawGreekClean || '');
         const englishWords = englishText.split(/\s+/).filter(Boolean);
 
         // Load Neon lexicon roots & glosses
@@ -276,7 +330,7 @@ export default {
           }
         }
 
-        // Build Greek tokens enriched with Strong's definitions & English gloss alignment
+        // Build enriched Greek tokens with full English gloss alignment
         const usedEnglishIndices = new Set();
         const tokens = parsedGreekTokens.map((gTok, idx) => {
           const root = gTok.strongsId ? dbRoots.find(r => r.strongs_id === gTok.strongsId) : null;
@@ -317,10 +371,12 @@ export default {
               ? root.extended_definition
               : `Greek word "${gTok.word}" in ${book.name} ${chapter}:${verse}.`,
             relational_direction: root ? root.relational_direction : 'Contextual',
-            grammar_label: root ? `${root.language} Root (${gTok.strongsId})` : 'Greek Form',
-            plain_grammar_note: root
-              ? `Strong's ${gTok.strongsId} (${root.transliteration}): ${root.core_meaning}`
-              : `Greek form "${gTok.word}" in ${book.name} ${chapter}:${verse}.`,
+            grammar_label: gTok.inferredGrammar
+              ? 'Morphological Grammar Lens'
+              : (root ? `${root.language} Root (${gTok.strongsId})` : 'Greek Form'),
+            plain_grammar_note: gTok.inferredGrammar
+              ? gTok.inferredGrammar
+              : (root ? `Strong's ${gTok.strongsId} (${root.transliteration}): ${root.core_meaning}` : `Greek form "${gTok.word}" in ${book.name} ${chapter}:${verse}.`),
             lxx_bridge_id: root?.lxx_bridge_id || null,
             bridge_lemma: root?.bridge_lemma || null,
             bridge_transliteration: root?.bridge_transliteration || null,
@@ -329,7 +385,7 @@ export default {
           };
         });
 
-        // Build English sentence tokens for Box 1 (strictly English words linked to their matching Greek token)
+        // Link English words in Box 1 to their exact Greek tokens
         const englishTokens = englishWords.map((eWord, eIdx) => {
           const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
           const linkedGreek = cleanE.length >= 2
@@ -346,7 +402,6 @@ export default {
           };
         });
 
-        // Save verse & tokens to Neon PostgreSQL
         if (sql) {
           await sql`
             INSERT INTO verses (verse_id, book, chapter, verse, english_text, original_text)
