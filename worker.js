@@ -461,7 +461,7 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
       }
     }
 
-    // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
+    // 3. Bulk-Load Clean Scholarly Glosses from Tyndale House STEPBible (TBESG / TBESH)
     if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
       const lang = url.searchParams.get('lang') || 'Greek';
       const offset = parseInt(url.searchParams.get('offset') || '0', 10);
@@ -479,44 +479,49 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
         const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
         u.pathname =
           lang === 'Greek'
-            ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
-            : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
+            ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt'
+            : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt';
 
         const res = await fetch(u.toString());
-        if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
+        if (!res.ok) throw new Error(`Failed to fetch STEPBible ${lang} lexicon (${res.status})`);
         const rawText = await res.text();
 
-        const jsonStart = rawText.indexOf('{');
-        const jsonEnd = rawText.lastIndexOf('}');
-        const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
+        // Parse TSV lines starting with G0001 / H0001
+        const entries = [];
+        const seenIds = new Set();
+        for (const line of rawText.split('\n')) {
+          if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
+          const cols = line.split('\t');
+          if (cols.length < 7) continue;
+          const rawId = cols[0].trim();
+          const match = rawId.match(/^([GH])0*(\d+)$/);
+          if (!match) continue;
+          const strongsId = `${match[1]}${match[2]}`;
+          if (seenIds.has(strongsId)) continue;
+          seenIds.add(strongsId);
 
-        const allKeys = Object.keys(dictObj);
-        const batchKeys = allKeys.slice(offset, offset + limit);
+          const lemma = (cols[3] || '').trim() || strongsId;
+          const translit = (cols[4] || '').trim() || strongsId;
+          const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
+          const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 
+          if (!stepGloss) continue;
+          entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        }
+
+        const batch = entries.slice(offset, offset + limit);
         const rootRows = [];
         const glossRows = [];
 
-        for (const key of batchKeys) {
-          const item = dictObj[key];
-          if (!item) continue;
+        for (const item of batch) {
+          const glossList = item.stepGloss
+            .split(/[,;/]/)
+            .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+            .filter(g => g.length >= 2 && g.length <= 36)
+            .slice(0, 6);
 
-          const lemma = item.lemma || key;
-          const translit = item.translit || item.xlit || key;
-          const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
-          const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
-
-          const cleanedKjv = kjvDef
-          .replace(/^[X:\-\s]+/, '')
-          .replace(/\([^()]*\([^()]*\)[^()]*\)/g, '')
-          .replace(/\([^()]*\)/g, '');
-          const glossList = cleanedKjv
-          .split(/[,;:]/)
-          .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
-          .filter(g => g.length >= 2 && g.length <= 32 && !g.startsWith('-'))
-          .slice(0, 6);
-
-          const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
-          const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
+          const coreMeaning = glossList.join(', ') || item.stepGloss;
+          const extendedDef = item.stepDef.slice(0, 440) || coreMeaning;
 
           let direction = 'Contextual';
           const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
@@ -529,10 +534,10 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
           }
 
           rootRows.push({
-            strongs_id: key,
+            strongs_id: item.strongsId,
             language: lang,
-            lemma,
-            transliteration: translit,
+            lemma: item.lemma,
+            transliteration: item.translit,
             core_meaning: coreMeaning,
             extended_definition: extendedDef,
             relational_direction: direction
@@ -540,10 +545,10 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
 
           for (const gText of glossList) {
             glossRows.push({
-              strongs_id: key,
+              strongs_id: item.strongsId,
               english_gloss: gText,
               occurrence_count: 1,
-              usage_note: `KJV/WEB translation range for ${lemma} (${translit})`
+              usage_note: `Scholarly lexical sense of ${item.lemma} (${item.translit})`
             });
           }
         }
@@ -565,35 +570,35 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
             ON CONFLICT (strongs_id) DO UPDATE SET
               lemma = EXCLUDED.lemma,
               transliteration = EXCLUDED.transliteration,
-              core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
-              extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
+              core_meaning = EXCLUDED.core_meaning,
+              extended_definition = EXCLUDED.extended_definition
           `;
-        }
 
-        if (glossRows.length > 0) {
-          const glossesJson = JSON.stringify(glossRows);
-          await sql`
-            INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
-            SELECT x.strongs_id, x.english_gloss, x.occurrence_count, x.usage_note
-            FROM json_to_recordset(${glossesJson}::json) AS x(
-              strongs_id VARCHAR(12),
-              english_gloss VARCHAR(60),
-              occurrence_count INT,
-              usage_note TEXT
-            )
-            WHERE NOT EXISTS (
-              SELECT 1 FROM gloss_fanout gf WHERE gf.strongs_id = x.strongs_id
-            )
-          `;
+          const targetIds = rootRows.map(r => r.strongs_id);
+          await sql`DELETE FROM gloss_fanout WHERE strongs_id = ANY(${targetIds})`;
+
+          if (glossRows.length > 0) {
+            const glossesJson = JSON.stringify(glossRows);
+            await sql`
+              INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+              SELECT strongs_id, english_gloss, occurrence_count, usage_note
+              FROM json_to_recordset(${glossesJson}::json) AS x(
+                strongs_id VARCHAR(12),
+                english_gloss VARCHAR(60),
+                occurrence_count INT,
+                usage_note TEXT
+              )
+            `;
+          }
         }
 
         return new Response(
           JSON.stringify({
             lang,
             inserted: rootRows.length,
-            nextOffset: offset + batchKeys.length,
-            totalAvailable: allKeys.length,
-            done: offset + batchKeys.length >= allKeys.length
+            nextOffset: offset + batch.length,
+            totalAvailable: entries.length,
+            done: offset + batch.length >= entries.length
           }),
           { headers: { 'Content-Type': 'application/json' } }
         );
