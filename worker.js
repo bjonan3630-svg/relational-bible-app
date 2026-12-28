@@ -81,10 +81,16 @@ function stripHebrewPoints(str) {
   return (str || '').replace(/[\u0591-\u05C7]/g, '');
 }
 
-function stripHtml(text) {
+// Removes HTML tags, Strong's numbers, AND Greek Robinson morphology codes (N-NSF, T-DSM, PREP, [*], etc.)
+function cleanBiblicalText(text) {
   return (text || '')
-    .replace(/<S>(\d+)<\/S>/gi, ' ')
+    .replace(/<S>\d+<\/S>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\b[A-Z]{1,4}(?:-[A-Z0-9]{1,6})+\b/g, ' ')
+    .replace(/\b(?:PREP|CONJ|PRT|ADV|INJ|HEB|ARAM|N-PRI|A-NUI)\b/g, ' ')
+    .replace(/\d+/g, ' ')
+    .replace(/\s+([.,;·:?!])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -106,7 +112,35 @@ async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
 async function fetchFirstAvailable(codes, bId, ch, vs) {
   for (const code of codes) {
     const txt = await fetchBollsRaw(code, bId, ch, vs);
-    if (txt && stripHtml(txt).length > 0) return txt;
+    if (txt && cleanBiblicalText(txt).length > 0) return txt;
+  }
+  return '';
+}
+
+// Fetches full 66-book Hebrew Bible (WLC for OT + Delitzsch/Modern Hebrew for NT) from open-source GitHub Bible JSON
+let cachedHebrewBible = null;
+async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
+  if (bookId <= 39) {
+    const wlc = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, chapter, verseNum);
+    if (wlc) return wlc;
+  }
+  try {
+    if (!cachedHebrewBible) {
+      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+      u.pathname = '/thiagobodruk/bible/master/json/he_modern.json';
+      const res = await fetch(u.toString());
+      if (res.ok) {
+        const raw = await res.text();
+        cachedHebrewBible = JSON.parse(raw.replace(/^\uFEFF/, ''));
+      }
+    }
+    if (Array.isArray(cachedHebrewBible)) {
+      const bookObj = cachedHebrewBible[bookId - 1];
+      const verseText = bookObj?.chapters?.[chapter - 1]?.[verseNum - 1];
+      if (verseText) return verseText;
+    }
+  } catch {
+    // ignore fallback errors
   }
   return '';
 }
@@ -146,22 +180,18 @@ export default {
           book.test === 'OT'
             ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC', 'ELB'], book.id, chapter, verse)
             : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR', 'BYZ', 'WHNU'], book.id, chapter, verse),
-          book.test === 'OT'
-            ? fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], book.id, chapter, verse)
-            : fetchFirstAvailable(['HNT', 'MOD', 'DHNT', 'HRV'], book.id, chapter, verse)
+          fetchHebrewVerseAll66(book.id, chapter, verse)
         ]);
 
-        let englishText = stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+        let englishText = cleanBiblicalText(rawWeb);
         if (!englishText) {
           englishText = await fetchEnglishFallback(book.name, chapter, verse);
         }
 
         const greekText =
-          stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
+          cleanBiblicalText(rawGreek) ||
           (book.test === 'OT' ? 'Septuagint (LXX) chapter numbering differs for this verse.' : 'Greek text unavailable.');
-        const hebrewText =
-          stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
-          (book.test === 'NT' ? 'Hebrew NT translation unavailable for this verse.' : 'Hebrew text unavailable.');
+        const hebrewText = cleanBiblicalText(rawHebrew) || 'Hebrew text unavailable for this verse.';
 
         let dbRoots = [];
         let dbGlosses = [];
@@ -224,20 +254,12 @@ export default {
           return null;
         };
 
-        const extractExactTaggedWords = (rawHtml, defaultPrefix) => {
-          if (!rawHtml) return [];
-          const items = [];
-          const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
-          let m;
-          while ((m = regex.exec(rawHtml)) !== null) {
-            const rawW = m[1].replace(/<[^>]*>/g, '').trim();
-            if (!rawW || /^\d+$/.test(rawW)) continue;
+        const extractCleanTokens = (textStr, defaultPrefix) => {
+          if (!textStr) return [];
+          return textStr.split(/\s+/).filter(Boolean).map(rawW => {
             const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
-            const tagNum = m[2] || (rawW.match(/(\d+)$/)?.[1] ?? null);
-            const displayWord = rawW.replace(/\d+/g, '');
-            let strongsId = tagNum ? `${defaultPrefix}${tagNum}` : null;
-
-            if (!strongsId && cleanW) {
+            let strongsId = null;
+            if (cleanW) {
               if (defaultPrefix === 'G') {
                 const matchedRoot = lemmatizeGreekExact(cleanW);
                 if (matchedRoot) strongsId = matchedRoot.strongs_id;
@@ -249,19 +271,31 @@ export default {
                 if (exact) strongsId = exact.strongs_id;
               }
             }
-
-            items.push({
-              word: displayWord,
-              cleanWord: cleanW.replace(/\d+/g, ''),
-              strongsId
-            });
-          }
-          return items;
+            return { word: rawW, cleanWord: cleanW, strongsId };
+          });
         };
 
-        const kjvTagged = extractExactTaggedWords(rawKjvStrongs, book.test === 'OT' ? 'H' : 'G');
-        const greekTokensRaw = extractExactTaggedWords(rawGreek, 'G');
-        const hebrewTokensRaw = extractExactTaggedWords(rawHebrew, 'H');
+        // Extract exact <S> tags from KJV for English word mapping
+        const kjvTagged = [];
+        if (rawKjvStrongs) {
+          const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
+          let m;
+          while ((m = regex.exec(rawKjvStrongs)) !== null) {
+            const rawW = m[1].replace(/<[^>]*>/g, '').trim();
+            if (!rawW || /^\d+$/.test(rawW)) continue;
+            const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '').toLowerCase();
+            const tagNum = m[2] || (rawW.match(/(\d+)$/)?.[1] ?? null);
+            if (cleanW && tagNum) {
+              kjvTagged.push({
+                cleanWord: cleanW,
+                strongsId: `${book.test === 'OT' ? 'H' : 'G'}${tagNum}`
+              });
+            }
+          }
+        }
+
+        const greekTokensRaw = extractCleanTokens(greekText, 'G');
+        const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
 
         const buildVerifiedToken = (tok, idx, lang) => {
           const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
@@ -304,7 +338,7 @@ export default {
         const englishWords = englishText.split(/\s+/).filter(Boolean);
         const englishTokens = englishWords.map((eWord, i) => {
           const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
-          const kjvMatch = kjvTagged.find(k => k.strongsId && k.cleanWord.toLowerCase() === cleanE);
+          const kjvMatch = kjvTagged.find(k => k.cleanWord === cleanE);
           let matchedToken = kjvMatch
             ? [...greekTokens, ...hebrewTokens].find(t => t.strongs_id === kjvMatch.strongsId) ||
               (rootsById.has(kjvMatch.strongsId)
@@ -429,73 +463,80 @@ export default {
       }
     }
 
-    // 3. All-66-Books Strong's Concordance & Multi-Version Occurrence Finder (/api/occurrences?strongs=G899&page=1)
+    // 3. Exact All-66-Books Strong's Concordance & Multi-Version Occurrence Finder
     if (url.pathname === '/api/occurrences') {
       const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
-      const pageSize = 10; // 10 verses per page keeps subrequests well under Cloudflare limits
+      const pageSize = 10;
       const numOnly = strongsId.replace(/^[GH]/, '');
       const isHebrew = strongsId.startsWith('H');
 
       try {
-        // Search Bolls.life KJV Strong's index across all 66 books
+        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+        let rootEntry = null;
+        let glossEntries = [];
+        if (sql) {
+          const rRes = await sql`SELECT * FROM lexicon_roots WHERE strongs_id = ${strongsId}`;
+          rootEntry = rRes[0] || null;
+          glossEntries = await sql`SELECT english_gloss FROM gloss_fanout WHERE strongs_id = ${strongsId}`;
+        }
+
+        // Build candidate English search terms from this word's exact glosses so Bolls returns relevant verses
+        const candidateTerms = [
+          ...glossEntries.map(g => g.english_gloss.toLowerCase()),
+          ...(rootEntry?.core_meaning || '').toLowerCase().split(/[,;]/).map(s => s.trim())
+        ]
+          .map(t => t.replace(/[^a-z\s]/g, '').trim())
+          .filter(t => t.length >= 3);
+
+        const searchWord = candidateTerms[0] || strongsId;
+        const exactTagPattern = new RegExp(`<S>0*${numOnly}</S>`, 'i');
+
         const searchUrl = new URL('https://bolls.life');
         searchUrl.pathname = '/v2/find/KJV';
-        searchUrl.searchParams.set('search', `<S>${numOnly}</S>`);
+        searchUrl.searchParams.set('search', searchWord);
         searchUrl.searchParams.set('match_case', 'false');
-        searchUrl.searchParams.set('match_whole', 'false');
+        searchUrl.searchParams.set('match_whole', 'true');
         searchUrl.searchParams.set('limit', '500');
         searchUrl.searchParams.set('page', '1');
 
-        let hits = [];
+        let verifiedHits = [];
         const findRes = await fetch(searchUrl.toString());
         if (findRes.ok) {
           const findJson = await findRes.json();
           const rawResults = Array.isArray(findJson) ? findJson : (findJson.results || []);
-          // Filter strictly by testament matching H (OT: books 1-39) vs G (NT: books 40-66)
-          hits = rawResults.filter(item => {
+
+          // Strictly verify every candidate verse contains the EXACT Strong's tag <S>numOnly</S> in the right testament
+          verifiedHits = rawResults.filter(item => {
             const bId = Number(item.book);
-            return isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
+            const rightTestament = isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
+            if (!rightTestament) return false;
+            return exactTagPattern.test(item.text || '');
           });
         }
 
-        // Fallback to v1 /find/KJV/ endpoint if v2 returns empty
-        if (hits.length === 0) {
-          const v1Url = new URL('https://bolls.life');
-          v1Url.pathname = '/find/KJV/' + encodeURIComponent(`<S>${numOnly}</S>`) + '/';
-          const v1Res = await fetch(v1Url.toString());
-          if (v1Res.ok) {
-            const v1Arr = await v1Res.json();
-            if (Array.isArray(v1Arr)) {
-              hits = v1Arr.filter(item => {
-                const bId = Number(item.book);
-                return isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
-              });
-            }
-          }
-        }
-
-        const totalOccurrences = hits.length;
+        const totalOccurrences = verifiedHits.length;
         const totalPages = Math.max(1, Math.ceil(totalOccurrences / pageSize));
         const safePage = Math.min(page, totalPages);
-        const pageHits = hits.slice((safePage - 1) * pageSize, safePage * pageSize);
+        const pageHits = verifiedHits.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-        // Enrich current page's verses with WEB English, KJV English, Greek, and Hebrew in parallel
         const enrichedVerses = await Promise.all(
           pageHits.map(async h => {
             const bId = Number(h.book);
             const ch = Number(h.chapter);
             const vs = Number(h.verse);
-            const bookObj = BOOKS.find(b => b.id === bId) || { code: `B${bId}`, name: `Book ${bId}`, test: isHebrew ? 'OT' : 'NT' };
+            const bookObj = BOOKS.find(b => b.id === bId) || {
+              code: `B${bId}`,
+              name: `Book ${bId}`,
+              test: isHebrew ? 'OT' : 'NT'
+            };
 
             const [rawWeb, rawGreek, rawHebrew] = await Promise.all([
               fetchFirstAvailable(['WEB', 'BSB'], bId, ch, vs),
               bookObj.test === 'OT'
                 ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC'], bId, ch, vs)
                 : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
-              bookObj.test === 'OT'
-                ? fetchFirstAvailable(['WLC', 'OSMHB'], bId, ch, vs)
-                : fetchFirstAvailable(['HNT', 'MOD', 'DHNT'], bId, ch, vs)
+              fetchHebrewVerseAll66(bId, ch, vs)
             ]);
 
             return {
@@ -506,17 +547,16 @@ export default {
               chapter: ch,
               verse: vs,
               reference: `${bookObj.name} ${ch}:${vs}`,
-              kjv_text: stripHtml(h.text || '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
-              web_text: stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
-              greek_text: stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
-              hebrew_text: stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim()
+              kjv_text: cleanBiblicalText(h.text || ''),
+              web_text: cleanBiblicalText(rawWeb),
+              greek_text: cleanBiblicalText(rawGreek),
+              hebrew_text: cleanBiblicalText(rawHebrew)
             };
           })
         );
 
-        // Summarize which books across the 66 books contain this word
         const bookCountsMap = new Map();
-        for (const h of hits) {
+        for (const h of verifiedHits) {
           const bId = Number(h.book);
           const bName = BOOKS.find(b => b.id === bId)?.name || `Book ${bId}`;
           bookCountsMap.set(bName, (bookCountsMap.get(bName) || 0) + 1);
