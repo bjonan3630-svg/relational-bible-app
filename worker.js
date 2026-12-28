@@ -138,13 +138,10 @@ async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
   try {
     if (!cachedHebrewNT) {
       const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-u.pathname =
-  lang === 'Greek'
-    ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt'
-    : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt';
-
-const res = await fetch(u.toString());
-const rawText = res.ok ? await res.text() : '';
+      u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
+      const res = await fetch(u.toString());
+      if (res.ok) {
+        cachedHebrewNT = await res.json();
       }
     }
     const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
@@ -242,17 +239,14 @@ export default {
           if (!norm) return null;
           if (greekByExactLemma.has(norm)) return greekByExactLemma.get(norm);
 
-          // Key Greek verb/participle stems
           if (norm.startsWith('σεσωσμ') || norm.startsWith('σωζ')) return rootsById.get('G4982') || null;
           if (norm.startsWith('πιστευ')) return rootsById.get('G4100') || null;
           if (norm.startsWith('αγαπ')) return rootsById.get('G25') || null;
 
-          // 3rd declension neuter -μα/-ματος (e.g., πνευματος -> πνευμα G4151)
           if (/(ματοσ|ματι|ματα|ματων|μασιν)$/.test(norm)) {
             const stem = norm.replace(/(ματοσ|ματι|ματα|ματων|μασιν)$/, 'μα');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
-          // 3rd declension -ις/-εως and -ις/-ιτος (e.g., πιστεως -> πιστις G4102, χαριτι -> χαρις G5485)
           if (/(εωσ|ει|ιν)$/.test(norm)) {
             const stem = norm.replace(/(εωσ|ει|ιν)$/, 'ισ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
@@ -261,7 +255,6 @@ export default {
             const stem = norm.replace(/(ιτοσ|ιτι|ιτα)$/, 'ισ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
-          // 1st & 2nd declension suffixes
           const declensionRules = [
             { strip: /(ου|ω|ον|οι|ων|οισ|ουσ)$/, add: ['οσ', 'ον'] },
             { strip: /(ησ|η|ην|αι|ων|αισ|ασ)$/, add: ['η', 'α'] },
@@ -314,7 +307,6 @@ export default {
             return { word: rawW, cleanWord: cleanW, strongsId };
           });
         };
-
         const kjvTagged = [];
         if (rawKjvStrongs) {
           const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
@@ -678,26 +670,14 @@ export default {
 
       try {
         const sql = neon(env.DATABASE_URL);
-        const candidatePaths =
+        const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+        u.pathname =
           lang === 'Greek'
-            ? [
-                '/STEPBible/STEPBible-Data/master/Lexicons/TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt'
-              ]
-            : [
-                '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt',
-                '/STEPBible/STEPBible-Data/master/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt'
-              ];
+            ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt'
+            : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt';
 
-        let rawText = '';
-        for (const path of candidatePaths) {
-          const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-          u.pathname = path;
-          const res = await fetch(u.toString());
-          if (res.ok) {
-            rawText = await res.text();
-            break;
-          }
-        }
+        const res = await fetch(u.toString());
+        const rawText = res.ok ? await res.text() : '';
 
         const entries = [];
         const seenIds = new Set();
@@ -722,7 +702,6 @@ export default {
           }
         }
 
-        // Fallback to Open Scriptures Hebrew JSON with clean parenthesis-stripped glosses if TBESH path was unavailable
         if (entries.length === 0 && lang === 'Hebrew') {
           const fbUrl = new URL('https://' + 'raw.' + 'githubusercontent.com');
           fbUrl.pathname = '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
