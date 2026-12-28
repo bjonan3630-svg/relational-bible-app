@@ -344,212 +344,224 @@ export default {
     }
 
     // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser with Server-Side Pagination
-    if (url.pathname === '/api/lexicon') {
-      const lang = url.searchParams.get('lang') || 'Greek';
-      const letter = (url.searchParams.get('letter') || '').trim();
-      const q = (url.searchParams.get('q') || '').trim();
-      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
-      const pageSize = Math.min(60, Math.max(1, parseInt(url.searchParams.get('pageSize') || '30', 10)));
+  if (url.pathname === '/api/lexicon') {
+    const lang = url.searchParams.get('lang') || 'Greek';
+    const letter = (url.searchParams.get('letter') || '').trim();
+    const q = (url.searchParams.get('q') || '').trim();
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+    const pageSize = Math.min(60, Math.max(1, parseInt(url.searchParams.get('pageSize') || '30', 10)));
 
-      try {
-        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-        let roots = [];
-        let glosses = [];
+    try {
+      const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+      let roots = [];
+      let glosses = [];
 
-        if (sql) {
-          roots = await sql`
-            SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
-            FROM lexicon_roots lr
-            LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-            WHERE lr.language = ${lang}
-            ORDER BY CAST(SUBSTRING(lr.strongs_id FROM 2) AS INTEGER) ASC
-          `;
-          glosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
-        }
-
-        let filtered = roots;
-        if (q) {
-          const ql = q.toLowerCase();
-          filtered = roots.filter(
-            r =>
-              r.strongs_id.toLowerCase().includes(ql) ||
-              r.transliteration.toLowerCase().includes(ql) ||
-              r.core_meaning.toLowerCase().includes(ql) ||
-              r.lemma.includes(q)
-          );
-        } else if (letter) {
-          if (lang === 'Greek') {
-            const target = normalizeGreek(letter);
-            filtered = roots.filter(r => normalizeGreek(r.lemma).startsWith(target));
-          } else {
-            const target = stripHebrewPoints(letter);
-            filtered = roots.filter(r => stripHebrewPoints(r.lemma).startsWith(target));
-          }
-        }
-
-        if ((q || letter) && filtered.length < 6) {
-          const dictQuery = q || letter;
-          const dictHits = await fetchBollsDictionary(dictQuery);
-          for (const item of dictHits.slice(0, 30)) {
-            const sId = item.topic || item.strongs || '';
-            const isTargetLang = lang === 'Greek' ? sId.startsWith('G') : sId.startsWith('H');
-            if (!sId || !isTargetLang || filtered.some(f => f.strongs_id === sId)) continue;
-
-            const cleanDef = stripHtml(item.definition || '');
-            const shortGlosses = (item.short_definition || cleanDef.split('.')[0] || '')
-              .split(/[,;]/)
-              .map(s => s.trim())
-              .filter(s => s.length >= 2 && s.length <= 32)
-              .slice(0, 5);
-
-            filtered.push({
-              strongs_id: sId,
-              language: lang,
-              lemma: item.lexeme || dictQuery,
-              transliteration: item.transliteration || sId,
-              core_meaning: shortGlosses.join(', ') || cleanDef.slice(0, 80),
-              extended_definition: cleanDef.slice(0, 380),
-              relational_direction: 'Contextual',
-              gloss_fanout: shortGlosses.map(g => ({
-                english_gloss: g,
-                occurrence_count: 1,
-                usage_note: `Lexical gloss for ${item.lexeme || sId}`
-              }))
-            });
-          }
-        }
-
-        const totalEntries = filtered.length;
-        const totalPages = Math.max(1, Math.ceil(totalEntries / pageSize));
-        const safePage = Math.min(page, totalPages);
-        const startIdx = (safePage - 1) * pageSize;
-        const pageSlice = filtered.slice(startIdx, startIdx + pageSize);
-
-        const enriched = pageSlice.map(r => ({
-          ...r,
-          strongs_num: r.strongs_id.replace(/^[GH]/, ''),
-          gloss_fanout: r.gloss_fanout || glosses.filter(g => g.strongs_id === r.strongs_id)
-        }));
-
-        return new Response(
-          JSON.stringify({
-            entries: enriched,
-            totalEntries,
-            page: safePage,
-            pageSize,
-            totalPages
-          }),
-          { headers: { 'Content-Type': 'application/json' } }
-        );
-      } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' }
-        });
-      }
-    }
-
-    // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
-    if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
-      const lang = url.searchParams.get('lang') || 'Greek';
-      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
-      const limit = parseInt(url.searchParams.get('limit') || '500', 10);
-
-      if (!env.DATABASE_URL) {
-        return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured' }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' }
-        });
+      if (sql) {
+        roots = await sql`
+          SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning
+          FROM lexicon_roots lr
+          LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
+          WHERE lr.language = ${lang}
+          ORDER BY CAST(SUBSTRING(lr.strongs_id FROM 2) AS INTEGER) ASC
+        `;
+        glosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
       }
 
-      try {
-        const sql = neon(env.DATABASE_URL);
-        const u = new URL('https://githubusercontent.com');
-        u.pathname =
+      // If Neon has fewer than 50 entries for this language, pull directly from Open Scriptures Strong's JSON
+      if (roots.length < 50) {
+        const rawUrl = new URL('https://githubusercontent.com');
+        rawUrl.pathname =
           lang === 'Greek'
             ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
             : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
 
-        const res = await fetch(u.toString());
-        if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
-        const rawText = await res.text();
+        const dictRes = await fetch(rawUrl.toString());
+        if (dictRes.ok) {
+          const rawText = await dictRes.text();
+          const jsonStart = rawText.indexOf('{');
+          const jsonEnd = rawText.lastIndexOf('}');
+          const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
 
-        const jsonStart = rawText.indexOf('{');
-        const jsonEnd = rawText.lastIndexOf('}');
-        const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
+          const existingIds = new Set(roots.map(r => r.strongs_id));
+          for (const [key, item] of Object.entries(dictObj)) {
+            if (existingIds.has(key)) continue;
+            const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
+            const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
+            const shortGlosses = kjvDef
+              .split(/[,;:]/)
+              .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
+              .filter(g => g.length >= 2 && g.length <= 35)
+              .slice(0, 5);
 
-        const allKeys = Object.keys(dictObj);
-        const batchKeys = allKeys.slice(offset, offset + limit);
-
-        let inserted = 0;
-        for (const key of batchKeys) {
-          const item = dictObj[key];
-          if (!item) continue;
-
-          const lemma = item.lemma || key;
-          const translit = item.translit || item.xlit || key;
-          const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
-          const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
-
-          const glossList = kjvDef
-            .split(/[,;:]/)
-            .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
-            .filter(g => g.length >= 2 && g.length <= 35)
-            .slice(0, 6);
-
-          const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
-          const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
-
-          let direction = 'Contextual';
-          const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
-          if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
-            direction = 'God-to-Us';
-          } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
-            direction = 'Us-to-God';
-          } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
-            direction = 'Mutual';
+            roots.push({
+              strongs_id: key,
+              language: lang,
+              lemma: item.lemma || key,
+              transliteration: item.translit || item.xlit || key,
+              core_meaning: shortGlosses.join(', ') || strongsDef.slice(0, 80) || key,
+              extended_definition: strongsDef.slice(0, 380),
+              relational_direction: 'Contextual',
+              gloss_fanout: shortGlosses.map(g => ({
+                english_gloss: g,
+                occurrence_count: 1,
+                usage_note: `Translation range for ${item.lemma || key}`
+              }))
+            });
           }
+        }
+      }
 
-          await sql`
-            INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
-            VALUES (${key}, ${lang}, ${lemma}, ${translit}, ${coreMeaning}, ${extendedDef}, ${direction}, NULL)
-            ON CONFLICT (strongs_id) DO UPDATE SET
-              lemma = EXCLUDED.lemma,
-              transliteration = EXCLUDED.transliteration,
-              core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
-              extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
-          `;
+      let filtered = roots;
+      if (q) {
+        const ql = q.toLowerCase();
+        filtered = roots.filter(
+          r =>
+            r.strongs_id.toLowerCase().includes(ql) ||
+            r.transliteration.toLowerCase().includes(ql) ||
+            r.core_meaning.toLowerCase().includes(ql) ||
+            r.lemma.includes(q)
+        );
+      } else if (letter) {
+        if (lang === 'Greek') {
+          const target = normalizeGreek(letter);
+          filtered = roots.filter(r => normalizeGreek(r.lemma).startsWith(target));
+        } else {
+          const target = stripHebrewPoints(letter);
+          filtered = roots.filter(r => stripHebrewPoints(r.lemma).startsWith(target));
+        }
+      }
 
-          const existingGloss = await sql`SELECT 1 FROM gloss_fanout WHERE strongs_id = ${key} LIMIT 1`;
-          if (existingGloss.length === 0) {
-            for (const gText of glossList) {
-              await sql`
-                INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
-                VALUES (${key}, ${gText}, 1, ${`KJV/WEB translation range for ${lemma} (${translit})`})
-              `;
-            }
-          }
+      const totalEntries = filtered.length;
+      const totalPages = Math.max(1, Math.ceil(totalEntries / pageSize));
+      const safePage = Math.min(page, totalPages);
+      const startIdx = (safePage - 1) * pageSize;
+      const pageSlice = filtered.slice(startIdx, startIdx + pageSize);
 
-          inserted++;
+      const enriched = pageSlice.map(r => ({
+        ...r,
+        strongs_num: r.strongs_id.replace(/^[GH]/, ''),
+        gloss_fanout: r.gloss_fanout || glosses.filter(g => g.strongs_id === r.strongs_id)
+      }));
+
+      return new Response(
+        JSON.stringify({
+          entries: enriched,
+          totalEntries,
+          page: safePage,
+          pageSize,
+          totalPages
+        }),
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  }
+
+  // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
+  if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
+    const lang = url.searchParams.get('lang') || 'Greek';
+    const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+    const limit = parseInt(url.searchParams.get('limit') || '500', 10);
+
+    if (!env.DATABASE_URL) {
+      return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured on this Worker' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+
+    try {
+      const sql = neon(env.DATABASE_URL);
+      const u = new URL('https://githubusercontent.com');
+      u.pathname =
+        lang === 'Greek'
+          ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
+          : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
+
+      const res = await fetch(u.toString());
+      if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
+      const rawText = await res.text();
+
+      const jsonStart = rawText.indexOf('{');
+      const jsonEnd = rawText.lastIndexOf('}');
+      const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
+
+      const allKeys = Object.keys(dictObj);
+      const batchKeys = allKeys.slice(offset, offset + limit);
+
+      let inserted = 0;
+      for (const key of batchKeys) {
+        const item = dictObj[key];
+        if (!item) continue;
+
+        const lemma = item.lemma || key;
+        const translit = item.translit || item.xlit || key;
+        const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
+        const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
+
+        const glossList = kjvDef
+          .split(/[,;:]/)
+          .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
+          .filter(g => g.length >= 2 && g.length <= 35)
+          .slice(0, 6);
+
+        const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
+        const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
+
+        let direction = 'Contextual';
+        const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
+        if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
+          direction = 'God-to-Us';
+        } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
+          direction = 'Us-to-God';
+        } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
+          direction = 'Mutual';
         }
 
-        return new Response(
-          JSON.stringify({
-            lang,
-            inserted,
-            nextOffset: offset + batchKeys.length,
-            totalAvailable: allKeys.length,
-            done: offset + batchKeys.length >= allKeys.length
-          }),
-          { headers: { 'Content-Type': 'application/json' } }
-        );
-      } catch (err) {
-        return new Response(JSON.stringify({ error: err.message }), {
-          status: 500,
-          headers: { 'Content-Type': 'application/json' }
-        });
+        await sql`
+          INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+          VALUES (${key}, ${lang}, ${lemma}, ${translit}, ${coreMeaning}, ${extendedDef}, ${direction}, NULL)
+          ON CONFLICT (strongs_id) DO UPDATE SET
+            lemma = EXCLUDED.lemma,
+            transliteration = EXCLUDED.transliteration,
+            core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
+            extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
+        `;
+
+        const existingGloss = await sql`SELECT 1 FROM gloss_fanout WHERE strongs_id = ${key} LIMIT 1`;
+        if (existingGloss.length === 0) {
+          for (const gText of glossList) {
+            await sql`
+              INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+              VALUES (${key}, ${gText}, 1, ${`KJV/WEB translation range for ${lemma} (${translit})`})
+            `;
+          }
+        }
+
+        inserted++;
       }
+
+      return new Response(
+        JSON.stringify({
+          lang,
+          inserted,
+          nextOffset: offset + batchKeys.length,
+          totalAvailable: allKeys.length,
+          done: offset + batchKeys.length >= allKeys.length
+        }),
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+    } catch (err) {
+      return new Response(JSON.stringify({ error: err.message }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' }
+      });
     }
+  }
 
     return env.ASSETS.fetch(request);
   }
