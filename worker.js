@@ -369,7 +369,7 @@ export default {
 
       // If Neon has fewer than 50 entries for this language, pull directly from Open Scriptures Strong's JSON
       if (roots.length < 50) {
-        const rawUrl = new URL('https://githubusercontent.com');
+        const rawUrl = new URL('https://' + 'raw.' + 'githubusercontent.com');
         rawUrl.pathname =
           lang === 'Greek'
             ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
@@ -476,7 +476,7 @@ export default {
 
     try {
       const sql = neon(env.DATABASE_URL);
-      const u = new URL('https://githubusercontent.com');
+      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
       u.pathname =
         lang === 'Greek'
           ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
