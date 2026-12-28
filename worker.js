@@ -306,39 +306,52 @@ export default {
         const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
 
         const buildVerifiedToken = (tok, idx, lang) => {
-          const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
-          let glosses = root ? dbGlosses.filter(g => g.strongs_id === root.strongs_id) : [];
+        const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
+        let glosses = root ? [...dbGlosses.filter(g => g.strongs_id === root.strongs_id)] : [];
 
-          if (glosses.length === 0 && root?.core_meaning) {
-            glosses = root.core_meaning
-              .split(/[,;]/)
-              .map(s => s.trim())
-              .filter(s => s.length >= 2)
-              .map(g => ({
-                english_gloss: g,
+        if (root) {
+          const seenLower = new Set(glosses.map(g => g.english_gloss.toLowerCase().trim()));
+          const candidatePhrases = [
+            ...(root.core_meaning || '').split(/[,;/]/),
+            ...(root.extended_definition || '')
+              .replace(/^properly,?\s*/i, '')
+              .split(/[.;,]/)
+          ]
+            .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+            .filter(s => s.length >= 2 && s.length <= 34 && !/^(in|of|to|a|an|the|from|by|with|or|and|fig|lit|i\.e\.|e\.g\.)\b/i.test(s));
+
+          for (const phrase of candidatePhrases) {
+            if (glosses.length >= 4) break;
+            const key = phrase.toLowerCase();
+            if (!seenLower.has(key)) {
+              seenLower.add(key);
+              glosses.push({
+                english_gloss: phrase,
                 occurrence_count: 1,
-                usage_note: `Lexical translation of ${root.lemma} (${root.transliteration})`
-              }));
+                usage_note: `Lexical nuance of ${root.lemma} (${root.transliteration})`
+              });
+            }
           }
+        }
 
-          return {
-            id: `${lang}-${idx}`,
-            word: tok.word,
-            cleanWord: tok.cleanWord,
-            language: lang,
-            strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
-            lemma: root?.lemma || tok.cleanWord,
-            transliteration: root?.transliteration || tok.cleanWord,
-            core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
-            extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
-            relational_direction: root?.relational_direction || 'Contextual',
-            bridge_id: root?.lxx_bridge_id || null,
-            bridge_lemma: root?.bridge_lemma || null,
-            bridge_transliteration: root?.bridge_transliteration || null,
-            bridge_meaning: root?.bridge_meaning || null,
-            gloss_fanout: glosses
-          };
+        return {
+          id: `${lang}-${idx}`,
+          word: tok.word,
+          cleanWord: tok.cleanWord,
+          language: lang,
+          strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
+          lemma: root?.lemma || tok.cleanWord,
+          transliteration: root?.transliteration || tok.cleanWord,
+          core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
+          extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
+          relational_direction: root?.relational_direction || 'Contextual',
+          bridge_id: root?.lxx_bridge_id || null,
+          bridge_lemma: root?.bridge_lemma || null,
+          bridge_transliteration: root?.bridge_transliteration || null,
+          bridge_meaning: root?.bridge_meaning || null,
+          gloss_fanout: glosses
         };
+      };
 
         const greekTokens = greekTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Greek'));
         const hebrewTokens = hebrewTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Hebrew'));
@@ -447,11 +460,34 @@ export default {
         const startIdx = (safePage - 1) * pageSize;
         const pageSlice = filtered.slice(startIdx, startIdx + pageSize);
 
-        const enriched = pageSlice.map(r => ({
+        const enriched = pageSlice.map(r => {
+        const itemGlosses = [...glosses.filter(g => g.strongs_id === r.strongs_id)];
+        const seen = new Set(itemGlosses.map(g => g.english_gloss.toLowerCase().trim()));
+        const extraSenses = [
+          ...(r.core_meaning || '').split(/[,;/]/),
+          ...(r.extended_definition || '').replace(/^properly,?\s*/i, '').split(/[.;,]/)
+        ]
+          .map(s => s.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+          .filter(s => s.length >= 2 && s.length <= 34 && !/^(in|of|to|a|an|the|from|by|with|or|and|fig|lit|i\.e\.|e\.g\.)\b/i.test(s));
+
+        for (const sense of extraSenses) {
+          if (itemGlosses.length >= 4) break;
+          if (!seen.has(sense.toLowerCase())) {
+            seen.add(sense.toLowerCase());
+            itemGlosses.push({
+              english_gloss: sense,
+              occurrence_count: 1,
+              usage_note: `Lexical sense of ${r.lemma} (${r.transliteration})`
+            });
+          }
+        }
+
+        return {
           ...r,
           strongs_num: r.strongs_id.replace(/^[GH]/, ''),
-          gloss_fanout: glosses.filter(g => g.strongs_id === r.strongs_id)
-        }));
+          gloss_fanout: itemGlosses
+        };
+      });
 
         return new Response(
           JSON.stringify({
