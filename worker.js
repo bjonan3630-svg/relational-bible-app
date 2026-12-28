@@ -138,10 +138,13 @@ async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
   try {
     if (!cachedHebrewNT) {
       const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-      u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
-      const res = await fetch(u.toString());
-      if (res.ok) {
-        cachedHebrewNT = await res.json();
+u.pathname =
+  lang === 'Greek'
+    ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt'
+    : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt';
+
+const res = await fetch(u.toString());
+const rawText = res.ok ? await res.text() : '';
       }
     }
     const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
