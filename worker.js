@@ -5,7 +5,7 @@ const BOOKS = [
   { id: 2, code: 'EXO', name: 'Exodus', test: 'OT', chapters: 40 },
   { id: 3, code: 'LEV', name: 'Leviticus', test: 'OT', chapters: 27 },
   { id: 4, code: 'NUM', name: 'Numbers', test: 'OT', chapters: 36 },
-  { id: 5, code: 'DEU', name: 'Deuteronomy', test: 'OT', chapters: 34 },
+  { id: 5, code: 'DEU', name: 'Deuteronomy', test: 'OT', chapters: 34 },return env.ASSETS.fetch
   { id: 6, code: 'JOS', name: 'Joshua', test: 'OT', chapters: 24 },
   { id: 7, code: 'JDG', name: 'Judges', test: 'OT', chapters: 21 },
   { id: 8, code: 'RUT', name: 'Ruth', test: 'OT', chapters: 4 },
@@ -398,7 +398,108 @@ export default {
         });
       }
     }
+   // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
+    if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
+      const lang = url.searchParams.get('lang') || 'Greek'; // 'Greek' or 'Hebrew'
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+      const limit = parseInt(url.searchParams.get('limit') || '500', 10);
 
+      if (!env.DATABASE_URL) {
+        return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+
+      try {
+        const sql = neon(env.DATABASE_URL);
+
+        // Open-source Strong's dictionary JSON datasets (Open Scriptures / STEPBible)
+        const sourceUrl = lang === 'Greek'
+          ? 'https://githubusercontent.com'
+          : 'https://githubusercontent.com';
+
+        const res = await fetch(sourceUrl);
+        if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
+        const rawText = await res.text();
+
+        // Extract the JSON object from the JS module wrapper
+        const jsonStart = rawText.indexOf('{');
+        const jsonEnd = rawText.lastIndexOf('}');
+        const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
+
+        const allKeys = Object.keys(dictObj);
+        const batchKeys = allKeys.slice(offset, offset + limit);
+
+        let inserted = 0;
+        for (const key of batchKeys) {
+          const item = dictObj[key];
+          if (!item) continue;
+
+          const lemma = item.lemma || key;
+          const translit = item.translit || item.xlit || key;
+          const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
+          const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
+
+          const glossList = kjvDef
+            .split(/[,;:]/)
+            .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
+            .filter(g => g.length >= 2 && g.length <= 35)
+            .slice(0, 6);
+
+          const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
+          const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
+
+          // Auto-classify relational direction from definition keywords
+          let direction = 'Contextual';
+          const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
+          if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
+            direction = 'God-to-Us';
+          } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
+            direction = 'Us-to-God';
+          } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
+            direction = 'Mutual';
+          }
+
+          await sql`
+            INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+            VALUES (${key}, ${lang}, ${lemma}, ${translit}, ${coreMeaning}, ${extendedDef}, ${direction}, NULL)
+            ON CONFLICT (strongs_id) DO UPDATE SET
+              lemma = EXCLUDED.lemma,
+              transliteration = EXCLUDED.transliteration,
+              core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
+              extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
+          `;
+
+          // Insert English translation fan-out glosses if none exist yet for this Strong's ID
+          const existingGloss = await sql`SELECT 1 FROM gloss_fanout WHERE strongs_id = ${key} LIMIT 1`;
+          if (existingGloss.length === 0) {
+            for (const gText of glossList) {
+              await sql`
+                INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+                VALUES (${key}, ${gText}, 1, ${`KJV/WEB translation range for ${lemma} (${translit})`})
+              `;
+            }
+          }
+
+          inserted++;
+        }
+
+        return new Response(JSON.stringify({
+          lang,
+          inserted,
+          nextOffset: offset + batchKeys.length,
+          totalAvailable: allKeys.length,
+          done: offset + batchKeys.length >= allKeys.length
+        }), { headers: { 'Content-Type': 'application/json' } });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+    }
+    
     return env.ASSETS.fetch(request);
   }
 };
