@@ -251,15 +251,15 @@ export default {
             { strip: /(ασ|α|αν)$/, add: ['α', 'η'] }
           ];
           for (const rule of declensionRules) {
-            if (rule.strip.test(norm)) {
-              const base = norm.replace(rule.strip, '');
-              if (base.length >= 1) {
-                for (const ending of rule.add) {
-                  if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
-                }
-              }
-            }
+          if (rule.strip.test(norm)) {
+          const base = norm.replace(rule.strip, '');
+          if (base.length >= 1) {
+          for (const ending of rule.add) {
+          if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
           }
+         }
+       }
+     }
           return null;
         };
 
