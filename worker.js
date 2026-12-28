@@ -483,11 +483,15 @@ export default {
           const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
           const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
 
-          const glossList = kjvDef
-            .split(/[,;:]/)
-            .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
-            .filter(g => g.length >= 2 && g.length <= 35)
-            .slice(0, 6);
+          const cleanedKjv = kjvDef
+          .replace(/^[X:\-\s]+/, '')
+          .replace(/\([^()]*\([^()]*\)[^()]*\)/g, '')
+          .replace(/\([^()]*\)/g, '');
+          const glossList = cleanedKjv
+          .split(/[,;:]/)
+          .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+          .filter(g => g.length >= 2 && g.length <= 32 && !g.startsWith('-'))
+          .slice(0, 6);
 
           const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
           const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
