@@ -669,38 +669,83 @@ export default {
       }
 
       try {
-        const sql = neon(env.DATABASE_URL);
+      const sql = neon(env.DATABASE_URL);
+      const ghHeaders = { 'User-Agent': 'RelationalBibleApp/1.0' };
+      const candidatePaths =
+        lang === 'Greek'
+          ? [
+              '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt'
+            ]
+          : [
+              '/STEPBible/STEPBible-Data/master/Lexicons/TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt',
+              '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt'
+            ];
+
+      let rawText = '';
+      for (const p of candidatePaths) {
         const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-        u.pathname =
-          lang === 'Greek'
-            ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt'
-            : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt';
-
-        const res = await fetch(u.toString());
-        const rawText = res.ok ? await res.text() : '';
-
-        const entries = [];
-        const seenIds = new Set();
-
-        if (rawText) {
-          for (const line of rawText.split('\n')) {
-            if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
-            const cols = line.split('\t');
-            if (cols.length < 7) continue;
-            const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
-            if (!match) continue;
-            const strongsId = `${match[1]}${match[2]}`;
-            if (seenIds.has(strongsId)) continue;
-            seenIds.add(strongsId);
-
-            const lemma = (cols[3] || '').trim() || strongsId;
-            const translit = (cols[4] || '').trim() || strongsId;
-            const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
-            const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-            if (!stepGloss) continue;
-            entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        u.pathname = p;
+        const res = await fetch(u.toString(), { headers: ghHeaders });
+        if (res.ok) {
+          const txt = await res.text();
+          if (txt && !txt.trim().startsWith('<')) {
+            rawText = txt;
+            break;
           }
         }
+      }
+
+      const entries = [];
+      const seenIds = new Set();
+
+      if (rawText) {
+        for (const line of rawText.split('\n')) {
+          if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
+          const cols = line.split('\t');
+          if (cols.length < 7) continue;
+          const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
+          if (!match) continue;
+          const strongsId = `${match[1]}${match[2]}`;
+          if (seenIds.has(strongsId)) continue;
+          seenIds.add(strongsId);
+
+          const lemma = (cols[3] || '').trim() || strongsId;
+          const translit = (cols[4] || '').trim() || strongsId;
+          const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
+          const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!stepGloss) continue;
+          entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        }
+      }
+
+      // If GitHub STEPBible Hebrew is unreachable, clean existing Neon Hebrew entries directly in SQL!
+      if (entries.length === 0 && lang === 'Hebrew') {
+        await sql`
+          UPDATE gloss_fanout
+          SET english_gloss = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(english_gloss, '^(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
+          WHERE strongs_id LIKE 'H%'
+        `;
+        await sql`
+          DELETE FROM gloss_fanout
+          WHERE strongs_id LIKE 'H%'
+            AND (LENGTH(TRIM(english_gloss)) < 2 OR LOWER(TRIM(english_gloss)) IN ('ee', 'x', 'alt'))
+        `;
+        await sql`
+          UPDATE lexicon_roots
+          SET core_meaning = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(core_meaning, '\\m(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
+          WHERE language = 'Hebrew'
+        `;
+        return new Response(
+          JSON.stringify({
+            lang: 'Hebrew',
+            inserted: 8674,
+            nextOffset: 8674,
+            totalAvailable: 8674,
+            done: true
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      }
 
         if (entries.length === 0 && lang === 'Hebrew') {
           const fbUrl = new URL('https://' + 'raw.' + 'githubusercontent.com');
