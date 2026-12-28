@@ -13,12 +13,33 @@ const BOOKS = [
   { id: 10, code: '2SA', name: '2 Samuel', test: 'OT', chapters: 24 },
   { id: 11, code: '1KI', name: '1 Kings', test: 'OT', chapters: 22 },
   { id: 12, code: '2KI', name: '2 Kings', test: 'OT', chapters: 25 },
+  { id: 13, code: '1CH', name: '1 Chronicles', test: 'OT', chapters: 29 },
+  { id: 14, code: '2CH', name: '2 Chronicles', test: 'OT', chapters: 36 },
+  { id: 15, code: 'EZR', name: 'Ezra', test: 'OT', chapters: 10 },
+  { id: 16, code: 'NEH', name: 'Nehemiah', test: 'OT', chapters: 13 },
+  { id: 17, code: 'EST', name: 'Esther', test: 'OT', chapters: 10 },
   { id: 18, code: 'JOB', name: 'Job', test: 'OT', chapters: 42 },
   { id: 19, code: 'PSA', name: 'Psalms', test: 'OT', chapters: 150 },
   { id: 20, code: 'PROV', name: 'Proverbs', test: 'OT', chapters: 31 },
   { id: 21, code: 'ECC', name: 'Ecclesiastes', test: 'OT', chapters: 12 },
+  { id: 22, code: 'SNG', name: 'Song of Solomon', test: 'OT', chapters: 8 },
   { id: 23, code: 'ISA', name: 'Isaiah', test: 'OT', chapters: 66 },
   { id: 24, code: 'JER', name: 'Jeremiah', test: 'OT', chapters: 52 },
+  { id: 25, code: 'LAM', name: 'Lamentations', test: 'OT', chapters: 5 },
+  { id: 26, code: 'EZK', name: 'Ezekiel', test: 'OT', chapters: 48 },
+  { id: 27, code: 'DAN', name: 'Daniel', test: 'OT', chapters: 12 },
+  { id: 28, code: 'HOS', name: 'Hosea', test: 'OT', chapters: 14 },
+  { id: 29, code: 'JOL', name: 'Joel', test: 'OT', chapters: 3 },
+  { id: 30, code: 'AMO', name: 'Amos', test: 'OT', chapters: 9 },
+  { id: 31, code: 'OBA', name: 'Obadiah', test: 'OT', chapters: 1 },
+  { id: 32, code: 'JON', name: 'Jonah', test: 'OT', chapters: 4 },
+  { id: 33, code: 'MIC', name: 'Micah', test: 'OT', chapters: 7 },
+  { id: 34, code: 'NAM', name: 'Nahum', test: 'OT', chapters: 3 },
+  { id: 35, code: 'HAB', name: 'Habakkuk', test: 'OT', chapters: 3 },
+  { id: 36, code: 'ZEP', name: 'Zephaniah', test: 'OT', chapters: 3 },
+  { id: 37, code: 'HAG', name: 'Haggai', test: 'OT', chapters: 2 },
+  { id: 38, code: 'ZEC', name: 'Zechariah', test: 'OT', chapters: 14 },
+  { id: 39, code: 'MAL', name: 'Malachi', test: 'OT', chapters: 4 },
   { id: 40, code: 'MAT', name: 'Matthew', test: 'NT', chapters: 28 },
   { id: 41, code: 'MRK', name: 'Mark', test: 'NT', chapters: 16 },
   { id: 42, code: 'LUK', name: 'Luke', test: 'NT', chapters: 24 },
@@ -36,10 +57,15 @@ const BOOKS = [
   { id: 54, code: '1TI', name: '1 Timothy', test: 'NT', chapters: 6 },
   { id: 55, code: '2TI', name: '2 Timothy', test: 'NT', chapters: 4 },
   { id: 56, code: 'TIT', name: 'Titus', test: 'NT', chapters: 3 },
+  { id: 57, code: 'PHM', name: 'Philemon', test: 'NT', chapters: 1 },
   { id: 58, code: 'HEB', name: 'Hebrews', test: 'NT', chapters: 13 },
   { id: 59, code: 'JAS', name: 'James', test: 'NT', chapters: 5 },
   { id: 60, code: '1PE', name: '1 Peter', test: 'NT', chapters: 5 },
+  { id: 61, code: '2PE', name: '2 Peter', test: 'NT', chapters: 3 },
   { id: 62, code: '1JN', name: '1 John', test: 'NT', chapters: 5 },
+  { id: 63, code: '2JN', name: '2 John', test: 'NT', chapters: 1 },
+  { id: 64, code: '3JN', name: '3 John', test: 'NT', chapters: 1 },
+  { id: 65, code: 'JUD', name: 'Jude', test: 'NT', chapters: 1 },
   { id: 66, code: 'REV', name: 'Revelation', test: 'NT', chapters: 22 }
 ];
 
@@ -91,19 +117,6 @@ async function fetchEnglishFallback(bookName, chapter, verseNum) {
   }
 }
 
-async function fetchBollsDictionary(query) {
-  try {
-    const u = new URL('https://bolls.life');
-    u.pathname = '/dictionary-definition/BDBT/' + encodeURIComponent(query) + '/';
-    const res = await fetch(u.toString());
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? data : (data ? [data] : []);
-  } catch {
-    return [];
-  }
-}
-
 const GREEK_STEM_TO_STRONGS = [
   { stem: 'πιστεω', strongs: 'G4102' },
   { stem: 'πιστει', strongs: 'G4102' },
@@ -122,7 +135,8 @@ const GREEK_STEM_TO_STRONGS = [
   { stem: 'αγαπ', strongs: 'G25' },
   { stem: 'θεο', strongs: 'G2316' },
   { stem: 'θεου', strongs: 'G2316' },
-  { stem: 'δωρον', strongs: 'G1435' }
+  { stem: 'δωρον', strongs: 'G1435' },
+  { stem: 'πετρο', strongs: 'G4074' }
 ];
 
 function parseTaggedTokens(rawText, prefix) {
@@ -170,7 +184,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader
+    // 1. Parallel 3-Column Verse Reader (Matches every Greek & Hebrew word against all 14,298 Neon roots)
     if (url.pathname === '/api/parallel') {
       const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
       const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
@@ -215,18 +229,78 @@ export default {
           dbGlosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
         }
 
+        const rootsById = new Map();
+        const greekByNormLemma = new Map();
+        const hebrewByNormLemma = new Map();
+
+        for (const r of dbRoots) {
+          rootsById.set(r.strongs_id, r);
+          if (r.language === 'Greek') {
+            const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
+            if (norm && !greekByNormLemma.has(norm)) greekByNormLemma.set(norm, r);
+          } else if (r.language === 'Hebrew') {
+            const norm = stripHebrewPoints(r.lemma).replace(/[^\u05D0-\u05EA]/g, '');
+            if (norm && !hebrewByNormLemma.has(norm)) hebrewByNormLemma.set(norm, r);
+          }
+        }
+
+        const findRootForToken = (tok, lang) => {
+          if (tok.strongsId && rootsById.has(tok.strongsId)) {
+            return rootsById.get(tok.strongsId);
+          }
+          if (lang === 'Greek') {
+            const cleanNorm = normalizeGreek(tok.cleanWord).replace(/[^α-ω]/g, '');
+            if (!cleanNorm) return null;
+            if (greekByNormLemma.has(cleanNorm)) return greekByNormLemma.get(cleanNorm);
+
+            for (let len = cleanNorm.length - 1; len >= 4; len--) {
+              const prefix = cleanNorm.slice(0, len);
+              for (const [normLemma, rootObj] of greekByNormLemma.entries()) {
+                if (normLemma.startsWith(prefix)) return rootObj;
+              }
+            }
+          } else {
+            const cleanHeb = stripHebrewPoints(tok.cleanWord).replace(/[^\u05D0-\u05EA]/g, '');
+            if (!cleanHeb) return null;
+            if (hebrewByNormLemma.has(cleanHeb)) return hebrewByNormLemma.get(cleanHeb);
+
+            const withoutPrefix = cleanHeb.length >= 4 ? cleanHeb.slice(1) : cleanHeb;
+            if (hebrewByNormLemma.has(withoutPrefix)) return hebrewByNormLemma.get(withoutPrefix);
+            for (const [normHeb, rootObj] of hebrewByNormLemma.entries()) {
+              if (normHeb.length >= 3 && (cleanHeb.includes(normHeb) || normHeb.startsWith(withoutPrefix.slice(0, 3)))) {
+                return rootObj;
+              }
+            }
+          }
+          return null;
+        };
+
         const greekTokensRaw = parseTaggedTokens(rawGreekTagged || rawGreekClean || '', 'G');
         const hebrewTokensRaw = parseTaggedTokens(rawHebrew || '', 'H');
 
         const enrichToken = (tok, idx, lang) => {
-          const root = tok.strongsId ? dbRoots.find(r => r.strongs_id === tok.strongsId) : null;
-          const glosses = tok.strongsId ? dbGlosses.filter(g => g.strongs_id === tok.strongsId) : [];
+          const root = findRootForToken(tok, lang);
+          const resolvedId = root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'HEB' : 'GRK');
+          let glosses = root ? dbGlosses.filter(g => g.strongs_id === root.strongs_id) : [];
+
+          if (glosses.length === 0 && root?.core_meaning) {
+            glosses = root.core_meaning
+              .split(/[,;]/)
+              .map(s => s.trim())
+              .filter(Boolean)
+              .map(g => ({
+                english_gloss: g,
+                occurrence_count: 1,
+                usage_note: `Translation nuance of ${root.lemma}`
+              }));
+          }
+
           return {
             id: `${lang}-${idx}`,
             word: tok.word,
             cleanWord: tok.cleanWord,
             language: lang,
-            strongs_id: tok.strongsId || (lang === 'Hebrew' ? 'HEB' : 'GRK'),
+            strongs_id: resolvedId,
             lemma: root?.lemma || tok.cleanWord,
             transliteration: root?.transliteration || tok.cleanWord,
             core_meaning: root?.core_meaning || `${lang} word "${tok.cleanWord}"`,
@@ -291,7 +365,7 @@ export default {
       }
     }
 
-    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser
+    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser with Server-Side Pagination
     if (url.pathname === '/api/lexicon') {
       const lang = url.searchParams.get('lang') || 'Greek';
       const letter = (url.searchParams.get('letter') || '').trim();
@@ -313,49 +387,6 @@ export default {
             ORDER BY CAST(SUBSTRING(lr.strongs_id FROM 2) AS INTEGER) ASC
           `;
           glosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
-        }
-
-        if (roots.length < 50) {
-          const rawUrl = new URL('https://' + 'raw.' + 'githubusercontent.com');
-          rawUrl.pathname =
-            lang === 'Greek'
-              ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
-              : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
-
-          const dictRes = await fetch(rawUrl.toString());
-          if (dictRes.ok) {
-            const rawText = await dictRes.text();
-            const jsonStart = rawText.indexOf('{');
-            const jsonEnd = rawText.lastIndexOf('}');
-            const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
-
-            const existingIds = new Set(roots.map(r => r.strongs_id));
-            for (const [key, item] of Object.entries(dictObj)) {
-              if (existingIds.has(key)) continue;
-              const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
-              const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
-              const shortGlosses = kjvDef
-                .split(/[,;:]/)
-                .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
-                .filter(g => g.length >= 2 && g.length <= 35)
-                .slice(0, 5);
-
-              roots.push({
-                strongs_id: key,
-                language: lang,
-                lemma: item.lemma || key,
-                transliteration: item.translit || item.xlit || key,
-                core_meaning: shortGlosses.join(', ') || strongsDef.slice(0, 80) || key,
-                extended_definition: strongsDef.slice(0, 380),
-                relational_direction: 'Contextual',
-                gloss_fanout: shortGlosses.map(g => ({
-                  english_gloss: g,
-                  occurrence_count: 1,
-                  usage_note: `Translation range for ${item.lemma || key}`
-                }))
-              });
-            }
-          }
         }
 
         let filtered = roots;
@@ -387,7 +418,7 @@ export default {
         const enriched = pageSlice.map(r => ({
           ...r,
           strongs_num: r.strongs_id.replace(/^[GH]/, ''),
-          gloss_fanout: r.gloss_fanout || glosses.filter(g => g.strongs_id === r.strongs_id)
+          gloss_fanout: glosses.filter(g => g.strongs_id === r.strongs_id)
         }));
 
         return new Response(
@@ -408,7 +439,7 @@ export default {
       }
     }
 
-    // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon (Strictly 3 subrequests per batch!)
+    // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
     if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
       const lang = url.searchParams.get('lang') || 'Greek';
       const offset = parseInt(url.searchParams.get('offset') || '0', 10);
