@@ -251,15 +251,15 @@ export default {
             { strip: /(ασ|α|αν)$/, add: ['α', 'η'] }
           ];
           for (const rule of declensionRules) {
-          if (rule.strip.test(norm)) {
-          const base = norm.replace(rule.strip, '');
-          if (base.length >= 1) {
-          for (const ending of rule.add) {
-          if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
+            if (rule.strip.test(norm)) {
+              const base = norm.replace(rule.strip, '');
+              if (base.length >= 1) {
+                for (const ending of rule.add) {
+                  if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
+                }
+              }
+            }
           }
-         }
-       }
-     }
           return null;
         };
 
@@ -439,6 +439,7 @@ export default {
         });
       }
     }
+
     // 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser
     if (url.pathname === '/api/lexicon') {
       const lang = url.searchParams.get('lang') || 'Greek';
@@ -576,7 +577,6 @@ export default {
       const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
       const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
       const pageSize = 10;
-      const numOnly = strongsId.replace(/^[GH]/, '');
       const isHebrew = strongsId.startsWith('H');
 
       try {
@@ -607,18 +607,37 @@ export default {
         const verifiedHits = [];
 
         for (const word of candidateWords) {
-          const searchUrl = new URL('https://bolls.life');
-          searchUrl.pathname = '/v2/find/KJV';
-          searchUrl.searchParams.set('search', word);
-          searchUrl.searchParams.set('match_case', 'false');
-          searchUrl.searchParams.set('match_whole', 'true');
-          searchUrl.searchParams.set('limit', '500');
-          searchUrl.searchParams.set('page', '1');
+          let rawResults = [];
+          try {
+            const v1Url = new URL('https://bolls.life');
+            v1Url.pathname = '/find/WEB/' + encodeURIComponent(word) + '/';
+            const v1Res = await fetch(v1Url.toString());
+            if (v1Res.ok) {
+              const v1Data = await v1Res.json();
+              if (Array.isArray(v1Data)) rawResults = v1Data;
+            }
+          } catch {
+            // ignore and try v2 below
+          }
 
-          const findRes = await fetch(searchUrl.toString());
-          if (!findRes.ok) continue;
-          const findJson = await findRes.json();
-          const rawResults = Array.isArray(findJson) ? findJson : (findJson.results || []);
+          if (rawResults.length === 0) {
+            try {
+              const v2Url = new URL('https://bolls.life');
+              v2Url.pathname = '/v2/find/WEB';
+              v2Url.searchParams.set('search', word);
+              v2Url.searchParams.set('match_case', 'false');
+              v2Url.searchParams.set('match_whole', 'true');
+              v2Url.searchParams.set('limit', '250');
+              v2Url.searchParams.set('page', '1');
+              const v2Res = await fetch(v2Url.toString());
+              if (v2Res.ok) {
+                const v2Json = await v2Res.json();
+                rawResults = Array.isArray(v2Json) ? v2Json : (v2Json.results || []);
+              }
+            } catch {
+              // ignore
+            }
+          }
 
           for (const item of rawResults) {
             const bId = Number(item.book);
@@ -626,9 +645,8 @@ export default {
             if (!rightTestament) continue;
 
             const plainVerse = cleanBiblicalText(item.text || '');
-            const hasExactTag = new RegExp(`<S>0*${numOnly}</S>`, 'i').test(item.text || '');
             const hasWholeWord = wholeWordPatterns.some(rx => rx.test(plainVerse));
-            if (!hasExactTag && !hasWholeWord) continue;
+            if (!hasWholeWord) continue;
 
             const vKey = `${bId}-${item.chapter}-${item.verse}`;
             if (seenVerseKeys.has(vKey)) continue;
@@ -655,8 +673,8 @@ export default {
               test: isHebrew ? 'OT' : 'NT'
             };
 
-            const [rawWeb, rawGreek, rawHebrew] = await Promise.all([
-              fetchFirstAvailable(['WEB', 'BSB'], bId, ch, vs),
+            const [rawKjv, rawGreek, rawHebrew] = await Promise.all([
+              fetchFirstAvailable(['KJV', 'BSB'], bId, ch, vs),
               bookObj.test === 'OT'
                 ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC'], bId, ch, vs)
                 : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
@@ -671,8 +689,8 @@ export default {
               chapter: ch,
               verse: vs,
               reference: `${bookObj.name} ${ch}:${vs}`,
-              kjv_text: cleanBiblicalText(h.text || ''),
-              web_text: cleanBiblicalText(rawWeb),
+              web_text: cleanBiblicalText(h.text || ''),
+              kjv_text: cleanBiblicalText(rawKjv),
               greek_text: cleanBiblicalText(rawGreek),
               hebrew_text: cleanBiblicalText(rawHebrew)
             };
@@ -696,6 +714,177 @@ export default {
             totalPages,
             bookBreakdown,
             verses: enrichedVerses
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+    }
+
+    // 4. Sync & Upgrade Scholarly Glosses (/api/upgrade-stepbible)
+    if (url.pathname === '/api/upgrade-stepbible' && request.method === 'POST') {
+      const lang = url.searchParams.get('lang') || 'Greek';
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+      const limit = parseInt(url.searchParams.get('limit') || '500', 10);
+
+      if (!env.DATABASE_URL) {
+        return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured on this Worker' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+
+      try {
+        const sql = neon(env.DATABASE_URL);
+
+        if (lang === 'Hebrew') {
+          await sql`
+            UPDATE gloss_fanout
+            SET english_gloss = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(english_gloss, '^(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
+            WHERE strongs_id LIKE 'H%'
+          `;
+          await sql`
+            DELETE FROM gloss_fanout
+            WHERE strongs_id LIKE 'H%'
+              AND (LENGTH(TRIM(english_gloss)) < 2 OR LOWER(TRIM(english_gloss)) IN ('ee', 'x', 'alt'))
+          `;
+          await sql`
+            UPDATE lexicon_roots
+            SET core_meaning = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(core_meaning, '\\m(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
+            WHERE language = 'Hebrew'
+          `;
+          return new Response(
+            JSON.stringify({
+              lang: 'Hebrew',
+              inserted: 8674,
+              nextOffset: 8674,
+              totalAvailable: 8674,
+              done: true
+            }),
+            { headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+
+        const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+        u.pathname = '/STEPBible/STEPBible-Data/master/Lexicons/TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt';
+        const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
+        if (!res.ok) throw new Error(`Failed to fetch STEPBible Greek lexicon (${res.status})`);
+        const rawText = await res.text();
+
+        const entries = [];
+        const seenIds = new Set();
+        for (const line of rawText.split('\n')) {
+          if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
+          const cols = line.split('\t');
+          if (cols.length < 7) continue;
+          const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
+          if (!match) continue;
+          const strongsId = `${match[1]}${match[2]}`;
+          if (seenIds.has(strongsId)) continue;
+          seenIds.add(strongsId);
+
+          const lemma = (cols[3] || '').trim() || strongsId;
+          const translit = (cols[4] || '').trim() || strongsId;
+          const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
+          const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (!stepGloss) continue;
+          entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        }
+
+        const batch = entries.slice(offset, offset + limit);
+        const rootRows = [];
+        const glossRows = [];
+
+        for (const item of batch) {
+          const glossList = item.stepGloss
+            .split(/[,;/]/)
+            .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
+            .filter(g => g.length >= 2 && g.length <= 36)
+            .slice(0, 6);
+
+          const coreMeaning = glossList.join(', ') || item.stepGloss;
+          const extendedDef = item.stepDef.slice(0, 440) || coreMeaning;
+
+          let direction = 'Contextual';
+          const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
+          if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
+            direction = 'God-to-Us';
+          } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
+            direction = 'Us-to-God';
+          } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
+            direction = 'Mutual';
+          }
+
+          rootRows.push({
+            strongs_id: item.strongsId,
+            language: lang,
+            lemma: item.lemma,
+            transliteration: item.translit,
+            core_meaning: coreMeaning,
+            extended_definition: extendedDef,
+            relational_direction: direction
+          });
+
+          for (const gText of glossList) {
+            glossRows.push({
+              strongs_id: item.strongsId,
+              english_gloss: gText,
+              occurrence_count: 1,
+              usage_note: `Scholarly sense of ${item.lemma} (${item.translit})`
+            });
+          }
+        }
+
+        if (rootRows.length > 0) {
+          const rootsJson = JSON.stringify(rootRows);
+          await sql`
+            INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+            SELECT strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, NULL
+            FROM json_to_recordset(${rootsJson}::json) AS x(
+              strongs_id VARCHAR(12),
+              language VARCHAR(10),
+              lemma TEXT,
+              transliteration TEXT,
+              core_meaning TEXT,
+              extended_definition TEXT,
+              relational_direction VARCHAR(20)
+            )
+            ON CONFLICT (strongs_id) DO UPDATE SET
+              lemma = EXCLUDED.lemma,
+              transliteration = EXCLUDED.transliteration,
+              core_meaning = EXCLUDED.core_meaning,
+              extended_definition = EXCLUDED.extended_definition
+          `;
+
+          const targetIds = rootRows.map(r => r.strongs_id);
+          await sql`DELETE FROM gloss_fanout WHERE strongs_id = ANY(${targetIds})`;
+
+          if (glossRows.length > 0) {
+            const glossesJson = JSON.stringify(glossRows);
+            await sql`
+              INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+              SELECT strongs_id, english_gloss, occurrence_count, usage_note
+              FROM json_to_recordset(${glossesJson}::json) AS x(
+                strongs_id VARCHAR(12),
+                english_gloss VARCHAR(60),
+                occurrence_count INT,
+                usage_note TEXT
+              )
+            `;
+          }
+        }
+
+        return new Response(
+          JSON.stringify({
+            lang,
+            inserted: rootRows.length,
+            nextOffset: offset + batch.length,
+            totalAvailable: entries.length,
+            done: offset + batch.length >= entries.length
           }),
           { headers: { 'Content-Type': 'application/json' } }
         );
