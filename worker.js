@@ -461,107 +461,145 @@ export default {
     }
   }
 
-  // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon
-  if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
-    const lang = url.searchParams.get('lang') || 'Greek';
-    const offset = parseInt(url.searchParams.get('offset') || '0', 10);
-    const limit = parseInt(url.searchParams.get('limit') || '500', 10);
+  // 3. Bulk-Load Strong's Greek (G1-G5624) & Hebrew (H1-H8674) into Neon (3 subrequests per batch!)
+    if (url.pathname === '/api/bulk-seed' && request.method === 'POST') {
+      const lang = url.searchParams.get('lang') || 'Greek';
+      const offset = parseInt(url.searchParams.get('offset') || '0', 10);
+      const limit = parseInt(url.searchParams.get('limit') || '500', 10);
 
-    if (!env.DATABASE_URL) {
-      return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured on this Worker' }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' }
-      });
-    }
+      if (!env.DATABASE_URL) {
+        return new Response(JSON.stringify({ error: 'DATABASE_URL is not configured on this Worker' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
 
-    try {
-      const sql = neon(env.DATABASE_URL);
-      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-      u.pathname =
-        lang === 'Greek'
-          ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
-          : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
+      try {
+        const sql = neon(env.DATABASE_URL);
+        const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+        u.pathname =
+          lang === 'Greek'
+            ? '/openscriptures/strongs/master/greek/strongs-greek-dictionary.js'
+            : '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
 
-      const res = await fetch(u.toString());
-      if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
-      const rawText = await res.text();
+        const res = await fetch(u.toString());
+        if (!res.ok) throw new Error(`Failed to fetch ${lang} lexicon dataset (${res.status})`);
+        const rawText = await res.text();
 
-      const jsonStart = rawText.indexOf('{');
-      const jsonEnd = rawText.lastIndexOf('}');
-      const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
+        const jsonStart = rawText.indexOf('{');
+        const jsonEnd = rawText.lastIndexOf('}');
+        const dictObj = JSON.parse(rawText.slice(jsonStart, jsonEnd + 1));
 
-      const allKeys = Object.keys(dictObj);
-      const batchKeys = allKeys.slice(offset, offset + limit);
+        const allKeys = Object.keys(dictObj);
+        const batchKeys = allKeys.slice(offset, offset + limit);
 
-      let inserted = 0;
-      for (const key of batchKeys) {
-        const item = dictObj[key];
-        if (!item) continue;
+        const rootRows = [];
+        const glossRows = [];
 
-        const lemma = item.lemma || key;
-        const translit = item.translit || item.xlit || key;
-        const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
-        const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
+        for (const key of batchKeys) {
+          const item = dictObj[key];
+          if (!item) continue;
 
-        const glossList = kjvDef
-          .split(/[,;:]/)
-          .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
-          .filter(g => g.length >= 2 && g.length <= 35)
-          .slice(0, 6);
+          const lemma = item.lemma || key;
+          const translit = item.translit || item.xlit || key;
+          const kjvDef = (item.kjv_def || item.strongs_def || '').replace(/\s+/g, ' ').trim();
+          const strongsDef = (item.strongs_def || kjvDef || '').replace(/\s+/g, ' ').trim();
 
-        const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
-        const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
+          const glossList = kjvDef
+            .split(/[,;:]/)
+            .map(g => g.replace(/^[-–—\s]+|[-–—\s.]+$/g, '').trim())
+            .filter(g => g.length >= 2 && g.length <= 35)
+            .slice(0, 6);
 
-        let direction = 'Contextual';
-        const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
-        if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
-          direction = 'God-to-Us';
-        } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
-          direction = 'Us-to-God';
-        } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
-          direction = 'Mutual';
-        }
+          const coreMeaning = glossList.join(', ') || strongsDef.slice(0, 90) || lemma;
+          const extendedDef = strongsDef.slice(0, 420) || coreMeaning;
 
-        await sql`
-          INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
-          VALUES (${key}, ${lang}, ${lemma}, ${translit}, ${coreMeaning}, ${extendedDef}, ${direction}, NULL)
-          ON CONFLICT (strongs_id) DO UPDATE SET
-            lemma = EXCLUDED.lemma,
-            transliteration = EXCLUDED.transliteration,
-            core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
-            extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
-        `;
+          let direction = 'Contextual';
+          const lower = `${coreMeaning} ${extendedDef}`.toLowerCase();
+          if (/\b(grace|mercy|forgive|redeem|save|deliver|bless|comfort|call|choose)\b/.test(lower)) {
+            direction = 'God-to-Us';
+          } else if (/\b(pray|worship|obey|repent|seek|fear|reverence|praise|trust)\b/.test(lower)) {
+            direction = 'Us-to-God';
+          } else if (/\b(faith|faithful|love|covenant|know|abide|peace|rest)\b/.test(lower)) {
+            direction = 'Mutual';
+          }
 
-        const existingGloss = await sql`SELECT 1 FROM gloss_fanout WHERE strongs_id = ${key} LIMIT 1`;
-        if (existingGloss.length === 0) {
+          rootRows.push({
+            strongs_id: key,
+            language: lang,
+            lemma,
+            transliteration: translit,
+            core_meaning: coreMeaning,
+            extended_definition: extendedDef,
+            relational_direction: direction
+          });
+
           for (const gText of glossList) {
-            await sql`
-              INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
-              VALUES (${key}, ${gText}, 1, ${`KJV/WEB translation range for ${lemma} (${translit})`})
-            `;
+            glossRows.push({
+              strongs_id: key,
+              english_gloss: gText,
+              occurrence_count: 1,
+              usage_note: `KJV/WEB translation range for ${lemma} (${translit})`
+            });
           }
         }
 
-        inserted++;
-      }
+        if (rootRows.length > 0) {
+          const rootsJson = JSON.stringify(rootRows);
+          await sql`
+            INSERT INTO lexicon_roots (strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, lxx_bridge_id)
+            SELECT strongs_id, language, lemma, transliteration, core_meaning, extended_definition, relational_direction, NULL
+            FROM json_to_recordset(${rootsJson}::json) AS x(
+              strongs_id VARCHAR(12),
+              language VARCHAR(10),
+              lemma TEXT,
+              transliteration TEXT,
+              core_meaning TEXT,
+              extended_definition TEXT,
+              relational_direction VARCHAR(20)
+            )
+            ON CONFLICT (strongs_id) DO UPDATE SET
+              lemma = EXCLUDED.lemma,
+              transliteration = EXCLUDED.transliteration,
+              core_meaning = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.core_meaning ELSE lexicon_roots.core_meaning END,
+              extended_definition = CASE WHEN lexicon_roots.relational_direction = 'Contextual' THEN EXCLUDED.extended_definition ELSE lexicon_roots.extended_definition END
+          `;
+        }
 
-      return new Response(
-        JSON.stringify({
-          lang,
-          inserted,
-          nextOffset: offset + batchKeys.length,
-          totalAvailable: allKeys.length,
-          done: offset + batchKeys.length >= allKeys.length
-        }),
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-    } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' }
-      });
+        if (glossRows.length > 0) {
+          const glossesJson = JSON.stringify(glossRows);
+          await sql`
+            INSERT INTO gloss_fanout (strongs_id, english_gloss, occurrence_count, usage_note)
+            SELECT x.strongs_id, x.english_gloss, x.occurrence_count, x.usage_note
+            FROM json_to_recordset(${glossesJson}::json) AS x(
+              strongs_id VARCHAR(12),
+              english_gloss VARCHAR(60),
+              occurrence_count INT,
+              usage_note TEXT
+            )
+            WHERE NOT EXISTS (
+              SELECT 1 FROM gloss_fanout gf WHERE gf.strongs_id = x.strongs_id
+            )
+          `;
+        }
+
+        return new Response(
+          JSON.stringify({
+            lang,
+            inserted: rootRows.length,
+            nextOffset: offset + batchKeys.length,
+            totalAvailable: allKeys.length,
+            done: offset + batchKeys.length >= allKeys.length
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
     }
-  }
 
     return env.ASSETS.fetch(request);
   }
