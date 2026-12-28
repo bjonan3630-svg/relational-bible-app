@@ -103,6 +103,14 @@ async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
   }
 }
 
+async function fetchFirstAvailable(codes, bId, ch, vs) {
+  for (const code of codes) {
+    const txt = await fetchBollsRaw(code, bId, ch, vs);
+    if (txt && stripHtml(txt).length > 0) return txt;
+  }
+  return '';
+}
+
 async function fetchEnglishFallback(bookName, chapter, verseNum) {
   try {
     const u = new URL('https://bible-api.com');
@@ -117,277 +125,237 @@ async function fetchEnglishFallback(bookName, chapter, verseNum) {
   }
 }
 
-const GREEK_STEM_TO_STRONGS = [
-  { stem: 'πιστεω', strongs: 'G4102' },
-  { stem: 'πιστει', strongs: 'G4102' },
-  { stem: 'πιστι', strongs: 'G4102' },
-  { stem: 'πιστευ', strongs: 'G4100' },
-  { stem: 'χαρι', strongs: 'G5485' },
-  { stem: 'σεσωσμ', strongs: 'G4982' },
-  { stem: 'σωζ', strongs: 'G4982' },
-  { stem: 'εισ', strongs: 'G1519' },
-  { stem: 'προσ', strongs: 'G4314' },
-  { stem: 'αναπαυ', strongs: 'G373' },
-  { stem: 'καταπαυ', strongs: 'G2663' },
-  { stem: 'σαββατισμ', strongs: 'G4520' },
-  { stem: 'φοβ', strongs: 'G5401' },
-  { stem: 'αρχ', strongs: 'G746' },
-  { stem: 'αγαπ', strongs: 'G25' },
-  { stem: 'θεο', strongs: 'G2316' },
-  { stem: 'θεου', strongs: 'G2316' },
-  { stem: 'δωρον', strongs: 'G1435' },
-  { stem: 'πετρο', strongs: 'G4074' }
-];
-
-function parseTaggedTokens(rawText, prefix) {
-  if (!rawText) return [];
-  const normalized = rawText
-    .replace(/<S>(\d+)<\/S>/gi, '$1 ')
-    .replace(/<[^>]*>/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const parts = normalized.split(' ').filter(Boolean);
-  const result = [];
-
-  for (const part of parts) {
-    if (/^\d+$/.test(part) && result.length > 0 && !result[result.length - 1].strongsId) {
-      result[result.length - 1].strongsId = `${prefix}${part}`;
-      continue;
-    }
-    const match = part.match(/^([^\d.,;·:?!()«»"]+)(\d+)([.,;·:?!()«»"]*)$/);
-    if (match) {
-      result.push({
-        word: match[1] + (match[3] || ''),
-        cleanWord: match[1],
-        strongsId: `${prefix}${match[2]}`
-      });
-    } else {
-      const wordOnly = part.replace(/\d+/g, '').trim();
-      const cleanWord = wordOnly.replace(/[.,;·:?!()«»"]/g, '');
-      if (!cleanWord) continue;
-      const stemMatch =
-        prefix === 'G'
-          ? GREEK_STEM_TO_STRONGS.find(s => normalizeGreek(cleanWord).startsWith(s.stem))
-          : null;
-      result.push({
-        word: wordOnly,
-        cleanWord,
-        strongsId: stemMatch?.strongs || null
-      });
-    }
-  }
-  return result;
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader (100% Exact Strong's Tagging — Zero Stem Guessing)
-  if (url.pathname === '/api/parallel') {
-    const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
-    const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
-    const verse = parseInt(url.searchParams.get('verse') || '8', 10);
-    const book = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
-    const verseId = `${book.code}-${chapter}-${verse}`;
+    // 1. Parallel 3-Column Verse Reader
+    if (url.pathname === '/api/parallel') {
+      const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
+      const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
+      const verse = parseInt(url.searchParams.get('verse') || '8', 10);
+      const book = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
+      const verseId = `${book.code}-${chapter}-${verse}`;
 
-    try {
-      const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+      try {
+        const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
 
-      // Fetch WEB English, KJV+Strongs (for exact Strong's alignment), Greek (LXX/TR), and Hebrew (WLC/DHNT)
-      const fetchSeptuagint = async (bId, ch, vs) => {
-  for (const code of ['Rahlfs', 'LXX', 'GRC', 'ELB']) {
-    const txt = await fetchBollsRaw(code, bId, ch, vs);
-    if (txt && txt.trim().length > 0) return txt;
-  }
-  return '';
-};
+        const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
+          fetchFirstAvailable(['WEB', 'BSB', 'ESV', 'KJV'], book.id, chapter, verse),
+          fetchBollsRaw('KJV', book.id, chapter, verse),
+          book.test === 'OT'
+            ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC', 'ELB'], book.id, chapter, verse)
+            : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR', 'BYZ', 'WHNU'], book.id, chapter, verse),
+          book.test === 'OT'
+            ? fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], book.id, chapter, verse)
+            : fetchFirstAvailable(['HNT', 'MOD', 'DHNT', 'HRV'], book.id, chapter, verse)
+        ]);
 
-const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-  fetchBollsRaw('WEB', book.id, chapter, verse),
-  fetchBollsRaw('KJV', book.id, chapter, verse),
-  book.test === 'OT'
-    ? fetchSeptuagint(book.id, chapter, verse)
-    : fetchBollsRaw('TR', book.id, chapter, verse),
-  book.test === 'OT'
-    ? fetchBollsRaw('WLC', book.id, chapter, verse)
-    : fetchBollsRaw('DHNT', book.id, chapter, verse)
-]);
-
-      let englishText = stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
-      if (!englishText) {
-        englishText = await fetchEnglishFallback(book.name, chapter, verse);
-      }
-
-      const greekText = stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
-      const hebrewText =
-        stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
-        (book.test === 'NT' ? 'Hebrew New Testament text unavailable for this verse.' : '');
-
-      let dbRoots = [];
-      let dbGlosses = [];
-      if (sql) {
-        dbRoots = await sql`
-          SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning, bridge.strongs_id AS bridge_id
-          FROM lexicon_roots lr
-          LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-        `;
-        dbGlosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
-      }
-
-      const rootsById = new Map();
-      const greekByExactLemma = new Map();
-      const hebrewByExactLemma = new Map();
-
-      for (const r of dbRoots) {
-        rootsById.set(r.strongs_id, r);
-        if (r.language === 'Greek') {
-          const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
-          if (norm && !greekByExactLemma.has(norm)) greekByExactLemma.set(norm, r);
-        } else if (r.language === 'Hebrew') {
-          const norm = stripHebrewPoints(r.lemma).replace(/[^\u05D0-\u05EA]/g, '');
-          if (norm && !hebrewByExactLemma.has(norm)) hebrewByExactLemma.set(norm, r);
+        let englishText = stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
+        if (!englishText) {
+          englishText = await fetchEnglishFallback(book.name, chapter, verse);
         }
-      }
 
-      // Parse exact <S>1234</S> tags from Bolls.life KJV/TR/WLC without any stem guessing
-      const extractExactTaggedWords = (rawHtml, defaultPrefix) => {
-        if (!rawHtml) return [];
-        const items = [];
-        const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
-        let m;
-        while ((m = regex.exec(rawHtml)) !== null) {
-          const rawW = m[1].replace(/<[^>]*>/g, '').trim();
-          if (!rawW || /^\d+$/.test(rawW)) continue;
-          const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
-          const tagNum = m[2] || (rawW.match(/(\d+)$/)?.[1] ?? null);
-          const displayWord = rawW.replace(/\d+/g, '');
-          let strongsId = tagNum ? `${defaultPrefix}${tagNum}` : null;
+        const greekText =
+          stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
+          (book.test === 'OT' ? 'Septuagint (LXX) chapter numbering differs for this verse.' : 'Greek text unavailable.');
+        const hebrewText =
+          stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
+          (book.test === 'NT' ? 'Hebrew NT translation unavailable for this verse.' : 'Hebrew text unavailable.');
 
-          // Only fall back to 100% exact lexical lemma match (never partial stem slicing)
-          if (!strongsId && cleanW) {
-            if (defaultPrefix === 'G') {
-              const exact = greekByExactLemma.get(normalizeGreek(cleanW).replace(/[^α-ω]/g, ''));
-              if (exact) strongsId = exact.strongs_id;
-            } else {
-              const exact = hebrewByExactLemma.get(stripHebrewPoints(cleanW).replace(/[^\u05D0-\u05EA]/g, ''));
-              if (exact) strongsId = exact.strongs_id;
+        let dbRoots = [];
+        let dbGlosses = [];
+        if (sql) {
+          dbRoots = await sql`
+            SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning, bridge.strongs_id AS bridge_id
+            FROM lexicon_roots lr
+            LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
+          `;
+          dbGlosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
+        }
+
+        const rootsById = new Map();
+        const greekByExactLemma = new Map();
+        const hebrewByExactLemma = new Map();
+
+        for (const r of dbRoots) {
+          rootsById.set(r.strongs_id, r);
+          if (r.language === 'Greek') {
+            const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
+            if (norm && !greekByExactLemma.has(norm)) greekByExactLemma.set(norm, r);
+          } else if (r.language === 'Hebrew') {
+            const norm = stripHebrewPoints(r.lemma).replace(/[^\u05D0-\u05EA]/g, '');
+            if (norm && !hebrewByExactLemma.has(norm)) hebrewByExactLemma.set(norm, r);
+          }
+        }
+
+        const lemmatizeGreekExact = cleanW => {
+          const norm = normalizeGreek(cleanW).replace(/[^α-ω]/g, '');
+          if (!norm) return null;
+          if (greekByExactLemma.has(norm)) return greekByExactLemma.get(norm);
+
+          if (/(ματοσ|ματι|ματα|ματων|μασιν)$/.test(norm)) {
+            const stem = norm.replace(/(ματοσ|ματι|ματα|ματων|μασιν)$/, 'μα');
+            if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
+          }
+          if (/(εωσ|ει|ιν)$/.test(norm)) {
+            const stem = norm.replace(/(εωσ|ει|ιν)$/, 'ισ');
+            if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
+          }
+          if (/(ιτοσ|ιτι|ιτα)$/.test(norm)) {
+            const stem = norm.replace(/(ιτοσ|ιτι|ιτα)$/, 'ισ');
+            if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
+          }
+          const declensionRules = [
+            { strip: /(ου|ω|ον|οι|ων|οισ|ουσ)$/, add: ['οσ', 'ον'] },
+            { strip: /(ησ|η|ην|αι|ων|αισ|ασ)$/, add: ['η', 'α'] },
+            { strip: /(ασ|α|αν)$/, add: ['α', 'η'] }
+          ];
+          for (const rule of declensionRules) {
+            if (rule.strip.test(norm)) {
+              const base = norm.replace(rule.strip, '');
+              if (base.length >= 3) {
+                for (const ending of rule.add) {
+                  if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
+                }
+              }
             }
           }
-
-          items.push({
-            word: displayWord,
-            cleanWord: cleanW.replace(/\d+/g, ''),
-            strongsId
-          });
-        }
-        return items;
-      };
-
-      const kjvTagged = extractExactTaggedWords(rawKjvStrongs, book.test === 'OT' ? 'H' : 'G');
-      const greekTokensRaw = extractExactTaggedWords(rawGreek, 'G');
-      const hebrewTokensRaw = extractExactTaggedWords(rawHebrew, 'H');
-
-      // Pair Greek/Hebrew tokens with exact Strong's IDs from the verse's authoritative Strong's map
-      const verseStrongsQueue = kjvTagged.filter(k => k.strongsId).map(k => k.strongsId);
-
-      const buildVerifiedToken = (tok, idx, lang, fallbackStrongsList) => {
-        let resolvedId = tok.strongsId;
-        // If raw Greek/Hebrew lacked inline <S> tag, align sequentially with exact Strong's IDs from the verse
-        if (!resolvedId && fallbackStrongsList[idx]) {
-          resolvedId = fallbackStrongsList[idx];
-        }
-        const root = resolvedId ? rootsById.get(resolvedId) : null;
-        let glosses = root ? dbGlosses.filter(g => g.strongs_id === root.strongs_id) : [];
-
-        if (glosses.length === 0 && root?.core_meaning) {
-          glosses = root.core_meaning
-            .split(/[,;]/)
-            .map(s => s.trim())
-            .filter(s => s.length >= 2)
-            .map(g => ({
-              english_gloss: g,
-              occurrence_count: 1,
-              usage_note: `Lexical translation of ${root.lemma} (${root.transliteration})`
-            }));
-        }
-
-        return {
-          id: `${lang}-${idx}`,
-          word: tok.word,
-          cleanWord: tok.cleanWord,
-          language: lang,
-          strongs_id: root?.strongs_id || resolvedId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
-          lemma: root?.lemma || tok.cleanWord,
-          transliteration: root?.transliteration || tok.cleanWord,
-          core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
-          extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
-          relational_direction: root?.relational_direction || 'Contextual',
-          bridge_id: root?.lxx_bridge_id || null,
-          bridge_lemma: root?.bridge_lemma || null,
-          bridge_transliteration: root?.bridge_transliteration || null,
-          bridge_meaning: root?.bridge_meaning || null,
-          gloss_fanout: glosses
+          return null;
         };
-      };
 
-      const greekTokens = greekTokensRaw.map((t, i) =>
-        buildVerifiedToken(t, i, 'Greek', book.test === 'NT' ? verseStrongsQueue : [])
-      );
-      const hebrewTokens = hebrewTokensRaw.map((t, i) =>
-        buildVerifiedToken(t, i, 'Hebrew', book.test === 'OT' ? verseStrongsQueue : [])
-      );
+        const extractExactTaggedWords = (rawHtml, defaultPrefix) => {
+          if (!rawHtml) return [];
+          const items = [];
+          const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
+          let m;
+          while ((m = regex.exec(rawHtml)) !== null) {
+            const rawW = m[1].replace(/<[^>]*>/g, '').trim();
+            if (!rawW || /^\d+$/.test(rawW)) continue;
+            const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
+            const tagNum = m[2] || (rawW.match(/(\d+)$/)?.[1] ?? null);
+            const displayWord = rawW.replace(/\d+/g, '');
+            let strongsId = tagNum ? `${defaultPrefix}${tagNum}` : null;
 
-      // Link English words using the authoritative KJV Strong's tags first
-      const englishWords = englishText.split(/\s+/).filter(Boolean);
-      const englishTokens = englishWords.map((eWord, i) => {
-        const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
-        const kjvMatch = kjvTagged.find(
-          k => k.strongsId && k.cleanWord.toLowerCase() === cleanE
+            if (!strongsId && cleanW) {
+              if (defaultPrefix === 'G') {
+                const matchedRoot = lemmatizeGreekExact(cleanW);
+                if (matchedRoot) strongsId = matchedRoot.strongs_id;
+              } else {
+                const cleanHeb = stripHebrewPoints(cleanW).replace(/[^\u05D0-\u05EA]/g, '');
+                const exact =
+                  hebrewByExactLemma.get(cleanHeb) ||
+                  (cleanHeb.length >= 4 ? hebrewByExactLemma.get(cleanHeb.slice(1)) : null);
+                if (exact) strongsId = exact.strongs_id;
+              }
+            }
+
+            items.push({
+              word: displayWord,
+              cleanWord: cleanW.replace(/\d+/g, ''),
+              strongsId
+            });
+          }
+          return items;
+        };
+
+        const kjvTagged = extractExactTaggedWords(rawKjvStrongs, book.test === 'OT' ? 'H' : 'G');
+        const greekTokensRaw = extractExactTaggedWords(rawGreek, 'G');
+        const hebrewTokensRaw = extractExactTaggedWords(rawHebrew, 'H');
+
+        const buildVerifiedToken = (tok, idx, lang) => {
+          const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
+          let glosses = root ? dbGlosses.filter(g => g.strongs_id === root.strongs_id) : [];
+
+          if (glosses.length === 0 && root?.core_meaning) {
+            glosses = root.core_meaning
+              .split(/[,;]/)
+              .map(s => s.trim())
+              .filter(s => s.length >= 2)
+              .map(g => ({
+                english_gloss: g,
+                occurrence_count: 1,
+                usage_note: `Lexical translation of ${root.lemma} (${root.transliteration})`
+              }));
+          }
+
+          return {
+            id: `${lang}-${idx}`,
+            word: tok.word,
+            cleanWord: tok.cleanWord,
+            language: lang,
+            strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
+            lemma: root?.lemma || tok.cleanWord,
+            transliteration: root?.transliteration || tok.cleanWord,
+            core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
+            extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
+            relational_direction: root?.relational_direction || 'Contextual',
+            bridge_id: root?.lxx_bridge_id || null,
+            bridge_lemma: root?.bridge_lemma || null,
+            bridge_transliteration: root?.bridge_transliteration || null,
+            bridge_meaning: root?.bridge_meaning || null,
+            gloss_fanout: glosses
+          };
+        };
+
+        const greekTokens = greekTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Greek'));
+        const hebrewTokens = hebrewTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Hebrew'));
+
+        const englishWords = englishText.split(/\s+/).filter(Boolean);
+        const englishTokens = englishWords.map((eWord, i) => {
+          const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
+          const kjvMatch = kjvTagged.find(k => k.strongsId && k.cleanWord.toLowerCase() === cleanE);
+          let matchedToken = kjvMatch
+            ? [...greekTokens, ...hebrewTokens].find(t => t.strongs_id === kjvMatch.strongsId) ||
+              (rootsById.has(kjvMatch.strongsId)
+                ? buildVerifiedToken({ word: eWord, cleanWord: eWord, strongsId: kjvMatch.strongsId }, i, book.test === 'OT' ? 'Hebrew' : 'Greek')
+                : null)
+            : null;
+
+          if (!matchedToken && cleanE.length >= 3) {
+            matchedToken =
+              [...greekTokens, ...hebrewTokens].find(
+                t =>
+                  !t.strongs_id.endsWith('UNLINKED') &&
+                  t.gloss_fanout?.some(g => g.english_gloss.toLowerCase() === cleanE)
+              ) || null;
+          }
+
+          return {
+            id: `ENG-${i}`,
+            word: eWord,
+            linkedToken: matchedToken
+          };
+        });
+
+        return new Response(
+          JSON.stringify({
+            verse: {
+              verse_id: verseId,
+              book: book.name,
+              book_code: book.code,
+              chapter,
+              verse,
+              testament: book.test,
+              english_text: englishText,
+              greek_text: greekText,
+              hebrew_text: hebrewText
+            },
+            englishTokens,
+            greekTokens,
+            hebrewTokens
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
         );
-        const matchedToken = kjvMatch
-          ? [...greekTokens, ...hebrewTokens].find(t => t.strongs_id === kjvMatch.strongsId) ||
-            (rootsById.has(kjvMatch.strongsId)
-              ? buildVerifiedToken({ word: eWord, cleanWord: eWord, strongsId: kjvMatch.strongsId }, i, book.test === 'OT' ? 'Hebrew' : 'Greek', [])
-              : null)
-          : null;
-
-        return {
-          id: `ENG-${i}`,
-          word: eWord,
-          linkedToken: matchedToken
-        };
-      });
-
-      return new Response(
-        JSON.stringify({
-          verse: {
-            verse_id: verseId,
-            book: book.name,
-            book_code: book.code,
-            chapter,
-            verse,
-            testament: book.test,
-            english_text: englishText,
-            greek_text: greekText,
-            hebrew_text: hebrewText
-          },
-          englishTokens,
-          greekTokens,
-          hebrewTokens
-        }),
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-    } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' }
-      });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
     }
-  }
 
-    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser with Server-Side Pagination
+    // 2. Alphabetical Greek & Hebrew Strong's Lexicon Browser
     if (url.pathname === '/api/lexicon') {
       const lang = url.searchParams.get('lang') || 'Greek';
       const letter = (url.searchParams.get('letter') || '').trim();
@@ -461,240 +429,119 @@ const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
       }
     }
 
-    // 1. Parallel 3-Column Verse Reader (Multi-Edition Greek/Hebrew + Exact Morphological Lemmatization)
-  if (url.pathname === '/api/parallel') {
-    const bookCode = (url.searchParams.get('book') || 'GAL').toUpperCase();
-    const chapter = parseInt(url.searchParams.get('chapter') || '5', 10);
-    const verse = parseInt(url.searchParams.get('verse') || '22', 10);
-    const book = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
-    const verseId = `${book.code}-${chapter}-${verse}`;
+    // 3. All-66-Books Strong's Concordance & Multi-Version Occurrence Finder (/api/occurrences?strongs=G899&page=1)
+    if (url.pathname === '/api/occurrences') {
+      const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
+      const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10));
+      const pageSize = 10; // 10 verses per page keeps subrequests well under Cloudflare limits
+      const numOnly = strongsId.replace(/^[GH]/, '');
+      const isHebrew = strongsId.startsWith('H');
 
-    try {
-      const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
+      try {
+        // Search Bolls.life KJV Strong's index across all 66 books
+        const searchUrl = new URL('https://bolls.life');
+        searchUrl.pathname = '/v2/find/KJV';
+        searchUrl.searchParams.set('search', `<S>${numOnly}</S>`);
+        searchUrl.searchParams.set('match_case', 'false');
+        searchUrl.searchParams.set('match_whole', 'false');
+        searchUrl.searchParams.set('limit', '500');
+        searchUrl.searchParams.set('page', '1');
 
-      const fetchFirstAvailable = async (codes, bId, ch, vs) => {
-        for (const code of codes) {
-          const txt = await fetchBollsRaw(code, bId, ch, vs);
-          if (txt && stripHtml(txt).length > 0) return txt;
-        }
-        return '';
-      };
-
-      const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-        fetchFirstAvailable(['WEB', 'BSB', 'ESV', 'KJV'], book.id, chapter, verse),
-        fetchBollsRaw('KJV', book.id, chapter, verse),
-        book.test === 'OT'
-          ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC', 'ELB'], book.id, chapter, verse)
-          : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR', 'BYZ', 'WHNU'], book.id, chapter, verse),
-        book.test === 'OT'
-          ? fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], book.id, chapter, verse)
-          : fetchFirstAvailable(['DHNT', 'HNT', 'HRV'], book.id, chapter, verse)
-      ]);
-
-      let englishText = stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
-      if (!englishText) {
-        englishText = await fetchEnglishFallback(book.name, chapter, verse);
-      }
-
-      const greekText =
-        stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
-        (book.test === 'OT' ? 'Septuagint (LXX) chapter numbering differs for this verse.' : 'Greek text unavailable.');
-      const hebrewText =
-        stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim() ||
-        (book.test === 'NT' ? 'Hebrew NT translation unavailable for this verse.' : 'Hebrew text unavailable.');
-
-      let dbRoots = [];
-      let dbGlosses = [];
-      if (sql) {
-        dbRoots = await sql`
-          SELECT lr.*, bridge.lemma AS bridge_lemma, bridge.transliteration AS bridge_transliteration, bridge.core_meaning AS bridge_meaning, bridge.strongs_id AS bridge_id
-          FROM lexicon_roots lr
-          LEFT JOIN lexicon_roots bridge ON lr.lxx_bridge_id = bridge.strongs_id
-        `;
-        dbGlosses = await sql`SELECT * FROM gloss_fanout ORDER BY occurrence_count DESC`;
-      }
-
-      const rootsById = new Map();
-      const greekByExactLemma = new Map();
-      const hebrewByExactLemma = new Map();
-
-      for (const r of dbRoots) {
-        rootsById.set(r.strongs_id, r);
-        if (r.language === 'Greek') {
-          const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
-          if (norm && !greekByExactLemma.has(norm)) greekByExactLemma.set(norm, r);
-        } else if (r.language === 'Hebrew') {
-          const norm = stripHebrewPoints(r.lemma).replace(/[^\u05D0-\u05EA]/g, '');
-          if (norm && !hebrewByExactLemma.has(norm)) hebrewByExactLemma.set(norm, r);
-        }
-      }
-
-      // Exact Greek morphological lemmatizer (maps inflected cases to exact dictionary nominative/lexical form)
-      const lemmatizeGreekExact = cleanW => {
-        const norm = normalizeGreek(cleanW).replace(/[^α-ω]/g, '');
-        if (!norm) return null;
-        if (greekByExactLemma.has(norm)) return greekByExactLemma.get(norm);
-
-        // 3rd declension neuter -μα/-ματος (e.g., πνευματος -> πνευμα G4151, ονοματος -> ονομα G3686)
-        if (norm.endsWith('ματοσ') || norm.endsWith('ματι') || norm.endsWith('ματα') || norm.endsWith('ματων') || norm.endsWith('μασιν')) {
-          const stem = norm.replace(/(ματοσ|ματι|ματα|ματων|μασιν)$/, 'μα');
-          if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
-        }
-        // 3rd declension -ις/-εως (e.g., πιστεως -> πιστις G4102, χαριτος -> χαρις G5485)
-        if (norm.endsWith('εωσ') || norm.endsWith('ει') || norm.endsWith('ιν')) {
-          const stem = norm.replace(/(εωσ|ει|ιν)$/, 'ισ');
-          if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
-        }
-        if (norm.endsWith('ιτοσ') || norm.endsWith('ιτι') || norm.endsWith('ιτα')) {
-          const stem = norm.replace(/(ιτοσ|ιτι|ιτα)$/, 'ισ');
-          if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
-        }
-        // 1st & 2nd declension exact case suffixes (-ος, -η, -α, -ον)
-        const declensionRules = [
-          { strip: /(ου|ω|ον|οι|ων|οισ|ουσ)$/, add: ['οσ', 'ον'] },
-          { strip: /(ησ|η|ην|αι|ων|αισ|ασ)$/, add: ['η', 'α'] },
-          { strip: /(ασ|α|αν)$/, add: ['α', 'η'] }
-        ];
-        for (const rule of declensionRules) {
-          if (rule.strip.test(norm)) {
-            const base = norm.replace(rule.strip, '');
-            if (base.length >= 3) {
-              for (const ending of rule.add) {
-                if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
-              }
-            }
-          }
-        }
-        return null;
-      };
-
-      const extractExactTaggedWords = (rawHtml, defaultPrefix) => {
-        if (!rawHtml) return [];
-        const items = [];
-        const regex = /([^\s<]+)(?:\s*<S>(\d+)<\/S>)?/gi;
-        let m;
-        while ((m = regex.exec(rawHtml)) !== null) {
-          const rawW = m[1].replace(/<[^>]*>/g, '').trim();
-          if (!rawW || /^\d+$/.test(rawW)) continue;
-          const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
-          const tagNum = m[2] || (rawW.match(/(\d+)$/)?.[1] ?? null);
-          const displayWord = rawW.replace(/\d+/g, '');
-          let strongsId = tagNum ? `${defaultPrefix}${tagNum}` : null;
-
-          if (!strongsId && cleanW) {
-            if (defaultPrefix === 'G') {
-              const matchedRoot = lemmatizeGreekExact(cleanW);
-              if (matchedRoot) strongsId = matchedRoot.strongs_id;
-            } else {
-              const cleanHeb = stripHebrewPoints(cleanW).replace(/[^\u05D0-\u05EA]/g, '');
-              const exact = hebrewByExactLemma.get(cleanHeb) ||
-                (cleanHeb.length >= 4 ? hebrewByExactLemma.get(cleanHeb.slice(1)) : null);
-              if (exact) strongsId = exact.strongs_id;
-            }
-          }
-
-          items.push({
-            word: displayWord,
-            cleanWord: cleanW.replace(/\d+/g, ''),
-            strongsId
+        let hits = [];
+        const findRes = await fetch(searchUrl.toString());
+        if (findRes.ok) {
+          const findJson = await findRes.json();
+          const rawResults = Array.isArray(findJson) ? findJson : (findJson.results || []);
+          // Filter strictly by testament matching H (OT: books 1-39) vs G (NT: books 40-66)
+          hits = rawResults.filter(item => {
+            const bId = Number(item.book);
+            return isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
           });
         }
-        return items;
-      };
 
-      const kjvTagged = extractExactTaggedWords(rawKjvStrongs, book.test === 'OT' ? 'H' : 'G');
-      const greekTokensRaw = extractExactTaggedWords(rawGreek, 'G');
-      const hebrewTokensRaw = extractExactTaggedWords(rawHebrew, 'H');
-
-      const buildVerifiedToken = (tok, idx, lang) => {
-        const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
-        let glosses = root ? dbGlosses.filter(g => g.strongs_id === root.strongs_id) : [];
-
-        if (glosses.length === 0 && root?.core_meaning) {
-          glosses = root.core_meaning
-            .split(/[,;]/)
-            .map(s => s.trim())
-            .filter(s => s.length >= 2)
-            .map(g => ({
-              english_gloss: g,
-              occurrence_count: 1,
-              usage_note: `Lexical translation of ${root.lemma} (${root.transliteration})`
-            }));
+        // Fallback to v1 /find/KJV/ endpoint if v2 returns empty
+        if (hits.length === 0) {
+          const v1Url = new URL('https://bolls.life');
+          v1Url.pathname = '/find/KJV/' + encodeURIComponent(`<S>${numOnly}</S>`) + '/';
+          const v1Res = await fetch(v1Url.toString());
+          if (v1Res.ok) {
+            const v1Arr = await v1Res.json();
+            if (Array.isArray(v1Arr)) {
+              hits = v1Arr.filter(item => {
+                const bId = Number(item.book);
+                return isHebrew ? bId >= 1 && bId <= 39 : bId >= 40 && bId <= 66;
+              });
+            }
+          }
         }
 
-        return {
-          id: `${lang}-${idx}`,
-          word: tok.word,
-          cleanWord: tok.cleanWord,
-          language: lang,
-          strongs_id: root?.strongs_id || tok.strongsId || (lang === 'Hebrew' ? 'H-UNLINKED' : 'G-UNLINKED'),
-          lemma: root?.lemma || tok.cleanWord,
-          transliteration: root?.transliteration || tok.cleanWord,
-          core_meaning: root?.core_meaning || `${tok.cleanWord} (Exact Strong's link pending)`,
-          extended_definition: root?.extended_definition || `Appears in ${book.name} ${chapter}:${verse}.`,
-          relational_direction: root?.relational_direction || 'Contextual',
-          bridge_id: root?.lxx_bridge_id || null,
-          bridge_lemma: root?.bridge_lemma || null,
-          bridge_transliteration: root?.bridge_transliteration || null,
-          bridge_meaning: root?.bridge_meaning || null,
-          gloss_fanout: glosses
-        };
-      };
+        const totalOccurrences = hits.length;
+        const totalPages = Math.max(1, Math.ceil(totalOccurrences / pageSize));
+        const safePage = Math.min(page, totalPages);
+        const pageHits = hits.slice((safePage - 1) * pageSize, safePage * pageSize);
 
-      const greekTokens = greekTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Greek'));
-      const hebrewTokens = hebrewTokensRaw.map((t, i) => buildVerifiedToken(t, i, 'Hebrew'));
+        // Enrich current page's verses with WEB English, KJV English, Greek, and Hebrew in parallel
+        const enrichedVerses = await Promise.all(
+          pageHits.map(async h => {
+            const bId = Number(h.book);
+            const ch = Number(h.chapter);
+            const vs = Number(h.verse);
+            const bookObj = BOOKS.find(b => b.id === bId) || { code: `B${bId}`, name: `Book ${bId}`, test: isHebrew ? 'OT' : 'NT' };
 
-      const englishWords = englishText.split(/\s+/).filter(Boolean);
-      const englishTokens = englishWords.map((eWord, i) => {
-        const cleanE = eWord.replace(/[^a-zA-Z]/g, '').toLowerCase();
-        const kjvMatch = kjvTagged.find(k => k.strongsId && k.cleanWord.toLowerCase() === cleanE);
-        let matchedToken = kjvMatch
-          ? [...greekTokens, ...hebrewTokens].find(t => t.strongs_id === kjvMatch.strongsId) ||
-            (rootsById.has(kjvMatch.strongsId)
-              ? buildVerifiedToken({ word: eWord, cleanWord: eWord, strongsId: kjvMatch.strongsId }, i, book.test === 'OT' ? 'Hebrew' : 'Greek')
-              : null)
-          : null;
+            const [rawWeb, rawGreek, rawHebrew] = await Promise.all([
+              fetchFirstAvailable(['WEB', 'BSB'], bId, ch, vs),
+              bookObj.test === 'OT'
+                ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC'], bId, ch, vs)
+                : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
+              bookObj.test === 'OT'
+                ? fetchFirstAvailable(['WLC', 'OSMHB'], bId, ch, vs)
+                : fetchFirstAvailable(['HNT', 'MOD', 'DHNT'], bId, ch, vs)
+            ]);
 
-        // Secondary match by exact English gloss in the verse's Greek/Hebrew tokens
-        if (!matchedToken && cleanE.length >= 3) {
-          matchedToken = [...greekTokens, ...hebrewTokens].find(
-            t => !t.strongs_id.endsWith('UNLINKED') && t.gloss_fanout?.some(g => g.english_gloss.toLowerCase() === cleanE)
-          ) || null;
+            return {
+              book_id: bId,
+              book_code: bookObj.code,
+              book_name: bookObj.name,
+              testament: bookObj.test,
+              chapter: ch,
+              verse: vs,
+              reference: `${bookObj.name} ${ch}:${vs}`,
+              kjv_text: stripHtml(h.text || '').replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
+              web_text: stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
+              greek_text: stripHtml(rawGreek).replace(/\d+/g, '').replace(/\s+/g, ' ').trim(),
+              hebrew_text: stripHtml(rawHebrew).replace(/\d+/g, '').replace(/\s+/g, ' ').trim()
+            };
+          })
+        );
+
+        // Summarize which books across the 66 books contain this word
+        const bookCountsMap = new Map();
+        for (const h of hits) {
+          const bId = Number(h.book);
+          const bName = BOOKS.find(b => b.id === bId)?.name || `Book ${bId}`;
+          bookCountsMap.set(bName, (bookCountsMap.get(bName) || 0) + 1);
         }
+        const bookBreakdown = Array.from(bookCountsMap.entries()).map(([book, count]) => ({ book, count }));
 
-        return {
-          id: `ENG-${i}`,
-          word: eWord,
-          linkedToken: matchedToken
-        };
-      });
-
-      return new Response(
-        JSON.stringify({
-          verse: {
-            verse_id: verseId,
-            book: book.name,
-            book_code: book.code,
-            chapter,
-            verse,
-            testament: book.test,
-            english_text: englishText,
-            greek_text: greekText,
-            hebrew_text: hebrewText
-          },
-          englishTokens,
-          greekTokens,
-          hebrewTokens
-        }),
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-    } catch (err) {
-      return new Response(JSON.stringify({ error: err.message }), {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' }
-      });
+        return new Response(
+          JSON.stringify({
+            strongs_id: strongsId,
+            totalOccurrences,
+            page: safePage,
+            pageSize,
+            totalPages,
+            bookBreakdown,
+            verses: enrichedVerses
+          }),
+          { headers: { 'Content-Type': 'application/json' } }
+        );
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
     }
-  }
 
     return env.ASSETS.fetch(request);
   }
