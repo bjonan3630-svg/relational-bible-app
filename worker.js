@@ -196,16 +196,24 @@ export default {
       const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
 
       // Fetch WEB English, KJV+Strongs (for exact Strong's alignment), Greek (LXX/TR), and Hebrew (WLC/DHNT)
-      const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-        fetchBollsRaw('WEB', book.id, chapter, verse),
-        fetchBollsRaw('KJV', book.id, chapter, verse),
-        book.test === 'OT'
-          ? fetchBollsRaw('LXX', book.id, chapter, verse)
-          : fetchBollsRaw('TR', book.id, chapter, verse),
-        book.test === 'OT'
-          ? fetchBollsRaw('WLC', book.id, chapter, verse)
-          : fetchBollsRaw('DHNT', book.id, chapter, verse)
-      ]);
+      const fetchSeptuagint = async (bId, ch, vs) => {
+  for (const code of ['Rahlfs', 'LXX', 'GRC', 'ELB']) {
+    const txt = await fetchBollsRaw(code, bId, ch, vs);
+    if (txt && txt.trim().length > 0) return txt;
+  }
+  return '';
+};
+
+const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
+  fetchBollsRaw('WEB', book.id, chapter, verse),
+  fetchBollsRaw('KJV', book.id, chapter, verse),
+  book.test === 'OT'
+    ? fetchSeptuagint(book.id, chapter, verse)
+    : fetchBollsRaw('TR', book.id, chapter, verse),
+  book.test === 'OT'
+    ? fetchBollsRaw('WLC', book.id, chapter, verse)
+    : fetchBollsRaw('DHNT', book.id, chapter, verse)
+]);
 
       let englishText = stripHtml(rawWeb).replace(/\d+/g, '').replace(/\s+/g, ' ').trim();
       if (!englishText) {
