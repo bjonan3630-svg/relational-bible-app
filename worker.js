@@ -69,6 +69,16 @@ const BOOKS = [
   { id: 66, code: 'REV', name: 'Revelation', test: 'NT', chapters: 22 }
 ];
 
+const HEBREW_CONSTRUCT_MAP = {
+  'אשת': 'H802',
+  'מכרה': 'H4377',
+  'פנינים': 'H6443',
+  'מפנינים': 'H6443',
+  'ורחק': 'H7350',
+  'ימצא': 'H4672',
+  'מי': 'H4310'
+};
+
 function normalizeGreek(str) {
   return (str || '')
     .normalize('NFD')
@@ -229,10 +239,17 @@ export default {
           if (!norm) return null;
           if (greekByExactLemma.has(norm)) return greekByExactLemma.get(norm);
 
+          // Key Greek verb/participle stems
+          if (norm.startsWith('σεσωσμ') || norm.startsWith('σωζ')) return rootsById.get('G4982') || null;
+          if (norm.startsWith('πιστευ')) return rootsById.get('G4100') || null;
+          if (norm.startsWith('αγαπ')) return rootsById.get('G25') || null;
+
+          // 3rd declension neuter -μα/-ματος (e.g., πνευματος -> πνευμα G4151)
           if (/(ματοσ|ματι|ματα|ματων|μασιν)$/.test(norm)) {
             const stem = norm.replace(/(ματοσ|ματι|ματα|ματων|μασιν)$/, 'μα');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
+          // 3rd declension -ις/-εως and -ις/-ιτος (e.g., πιστεως -> πιστις G4102, χαριτι -> χαρις G5485)
           if (/(εωσ|ει|ιν)$/.test(norm)) {
             const stem = norm.replace(/(εωσ|ει|ιν)$/, 'ισ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
@@ -241,6 +258,7 @@ export default {
             const stem = norm.replace(/(ιτοσ|ιτι|ιτα)$/, 'ισ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
+          // 1st & 2nd declension suffixes
           const declensionRules = [
             { strip: /(ου|ω|ον|οι|ων|οισ|ουσ)$/, add: ['οσ', 'ον'] },
             { strip: /(ησ|η|ην|αι|ων|αισ|ασ)$/, add: ['η', 'α'] },
@@ -261,7 +279,12 @@ export default {
 
         const extractCleanTokens = (textStr, defaultPrefix) => {
           if (!textStr) return [];
-          return textStr.split(/\s+/).filter(Boolean).map(rawW => {
+          const rawTokens =
+            defaultPrefix === 'H'
+              ? textStr.split(/[\s\u05BE]+/).filter(Boolean)
+              : textStr.split(/\s+/).filter(Boolean);
+
+          return rawTokens.map(rawW => {
             const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
             let strongsId = null;
             if (cleanW) {
@@ -270,10 +293,19 @@ export default {
                 if (matchedRoot) strongsId = matchedRoot.strongs_id;
               } else {
                 const cleanHeb = stripHebrewPoints(cleanW).replace(/[^\u05D0-\u05EA]/g, '');
-                const exact =
-                  hebrewByExactLemma.get(cleanHeb) ||
-                  (cleanHeb.length >= 4 ? hebrewByExactLemma.get(cleanHeb.slice(1)) : null);
-                if (exact) strongsId = exact.strongs_id;
+                if (HEBREW_CONSTRUCT_MAP[cleanHeb]) {
+                  strongsId = HEBREW_CONSTRUCT_MAP[cleanHeb];
+                } else {
+                  const withoutPrefix =
+                    cleanHeb.length >= 4 && /^[והבלכמש]/.test(cleanHeb) ? cleanHeb.slice(1) : cleanHeb;
+                  const withoutSuffix =
+                    withoutPrefix.length >= 4 ? withoutPrefix.replace(/(ה|ו|ם|ן|ך|י)$/, '') : withoutPrefix;
+                  const exact =
+                    hebrewByExactLemma.get(cleanHeb) ||
+                    hebrewByExactLemma.get(withoutPrefix) ||
+                    hebrewByExactLemma.get(withoutSuffix);
+                  if (exact) strongsId = exact.strongs_id;
+                }
               }
             }
             return { word: rawW, cleanWord: cleanW, strongsId };
@@ -301,7 +333,6 @@ export default {
         const greekTokensRaw = extractCleanTokens(greekText, 'G');
         const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
 
-        // Strict verified glosses only (gloss_fanout + comma-separated core_meaning senses)
         const buildVerifiedToken = (tok, idx, lang) => {
           const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
           let glosses = root ? [...dbGlosses.filter(g => g.strongs_id === root.strongs_id)] : [];
