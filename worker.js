@@ -625,7 +625,7 @@ export default {
         });
       }
     }
-
+  }
     // 3. Exact All-66-Books Strong's Concordance & Multi-Version Occurrence Finder
     if (url.pathname === '/api/occurrences') {
       const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
