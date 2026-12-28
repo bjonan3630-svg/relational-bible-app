@@ -675,34 +675,74 @@ export default {
 
       try {
         const sql = neon(env.DATABASE_URL);
-        const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-        u.pathname =
+        const candidatePaths =
           lang === 'Greek'
-            ? '/STEPBible/STEPBible-Data/master/Lexicons/TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt'
-            : '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt';
+            ? [
+                '/STEPBible/STEPBible-Data/master/Lexicons/TBESG%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Greek%20-%20STEPBible.org%20CC%20BY.txt'
+              ]
+            : [
+                '/STEPBible/STEPBible-Data/master/Lexicons/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt',
+                '/STEPBible/STEPBible-Data/master/TBESH%20-%20Translators%20Brief%20lexicon%20of%20Extended%20Strongs%20for%20Hebrew%20-%20STEPBible.org%20CC%20BY.txt'
+              ];
 
-        const res = await fetch(u.toString());
-        if (!res.ok) throw new Error(`Failed to fetch STEPBible ${lang} lexicon (${res.status})`);
-        const rawText = await res.text();
+        let rawText = '';
+        for (const path of candidatePaths) {
+          const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+          u.pathname = path;
+          const res = await fetch(u.toString());
+          if (res.ok) {
+            rawText = await res.text();
+            break;
+          }
+        }
 
         const entries = [];
         const seenIds = new Set();
-        for (const line of rawText.split('\n')) {
-          if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
-          const cols = line.split('\t');
-          if (cols.length < 7) continue;
-          const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
-          if (!match) continue;
-          const strongsId = `${match[1]}${match[2]}`;
-          if (seenIds.has(strongsId)) continue;
-          seenIds.add(strongsId);
 
-          const lemma = (cols[3] || '').trim() || strongsId;
-          const translit = (cols[4] || '').trim() || strongsId;
-          const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
-          const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-          if (!stepGloss) continue;
-          entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+        if (rawText) {
+          for (const line of rawText.split('\n')) {
+            if (!line || line.startsWith('#') || line.startsWith('$') || line.startsWith('=')) continue;
+            const cols = line.split('\t');
+            if (cols.length < 7) continue;
+            const match = cols[0].trim().match(/^([GH])0*(\d+)$/);
+            if (!match) continue;
+            const strongsId = `${match[1]}${match[2]}`;
+            if (seenIds.has(strongsId)) continue;
+            seenIds.add(strongsId);
+
+            const lemma = (cols[3] || '').trim() || strongsId;
+            const translit = (cols[4] || '').trim() || strongsId;
+            const stepGloss = (cols[6] || '').replace(/<[^>]*>/g, '').trim();
+            const stepDef = (cols[7] || stepGloss).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+            if (!stepGloss) continue;
+            entries.push({ strongsId, lemma, translit, stepGloss, stepDef });
+          }
+        }
+
+        // Fallback to Open Scriptures Hebrew JSON with clean parenthesis-stripped glosses if TBESH path was unavailable
+        if (entries.length === 0 && lang === 'Hebrew') {
+          const fbUrl = new URL('https://' + 'raw.' + 'githubusercontent.com');
+          fbUrl.pathname = '/openscriptures/strongs/master/hebrew/strongs-hebrew-dictionary.js';
+          const fbRes = await fetch(fbUrl.toString());
+          if (!fbRes.ok) throw new Error(`Failed to fetch Hebrew lexicon (${fbRes.status})`);
+          const fbRaw = await fbRes.text();
+          const dictObj = JSON.parse(fbRaw.slice(fbRaw.indexOf('{'), fbRaw.lastIndexOf('}') + 1));
+
+          for (const [key, item] of Object.entries(dictObj)) {
+            const cleaned = (item.kjv_def || item.strongs_def || '')
+              .replace(/^[X:\-\s]+/, '')
+              .replace(/\([^()]*\([^()]*\)[^()]*\)/g, '')
+              .replace(/\([^()]*\)/g, '')
+              .replace(/\s+/g, ' ')
+              .trim();
+            entries.push({
+              strongsId: key,
+              lemma: item.lemma || key,
+              translit: item.translit || item.xlit || key,
+              stepGloss: cleaned,
+              stepDef: (item.strongs_def || cleaned).replace(/\s+/g, ' ').trim()
+            });
+          }
         }
 
         const batch = entries.slice(offset, offset + limit);
@@ -713,7 +753,7 @@ export default {
           const glossList = item.stepGloss
             .split(/[,;/]/)
             .map(g => g.replace(/^[-–—\s()]+|[-–—\s().]+$/g, '').trim())
-            .filter(g => g.length >= 2 && g.length <= 36)
+            .filter(g => g.length >= 2 && g.length <= 36 && !/^(X|ALT)\b/i.test(g))
             .slice(0, 6);
 
           const coreMeaning = glossList.join(', ') || item.stepGloss;
