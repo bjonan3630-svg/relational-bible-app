@@ -215,10 +215,10 @@ export default {
         const greekByExactLemma = new Map();
         const hebrewByExactLemma = new Map();
         for (const r of dbIndex) {
-          if (r.language === 'Greek') {
+          if ((r.language || '').toLowerCase() === 'greek') {
             const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
             if (norm && !greekByExactLemma.has(norm)) greekByExactLemma.set(norm, r.strongs_id);
-          } else if (r.language === 'Hebrew') {
+          } else if ((r.language || '').toLowerCase() === 'hebrew') {
             const norm = stripHebrewPoints(r.lemma).replace(/[^\u05D0-\u05EA]/g, '');
             if (norm && !hebrewByExactLemma.has(norm)) hebrewByExactLemma.set(norm, r.strongs_id);
           }
@@ -460,7 +460,7 @@ export default {
         const indexRows = await sql`
           SELECT strongs_id, lemma, transliteration, core_meaning
           FROM lexicon_roots
-          WHERE language = ${lang}
+          WHERE LOWER(language) = LOWER(${lang})
           ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
         `;
 
@@ -476,7 +476,7 @@ export default {
               const transLow = (r.transliteration || '').toLowerCase();
               const meanLow = (r.core_meaning || '').toLowerCase();
               const lemmaRaw = r.lemma || '';
-              const lemmaNorm = lang === 'Greek' ? normalizeGreek(lemmaRaw) : stripHebrewPoints(lemmaRaw);
+              const lemmaNorm = lang.toLowerCase() === 'greek' ? normalizeGreek(lemmaRaw) : stripHebrewPoints(lemmaRaw);
 
               return (
                 idLow.includes(ql) ||
@@ -484,20 +484,20 @@ export default {
                 transLow.includes(ql) ||
                 meanLow.includes(ql) ||
                 lemmaRaw.includes(q.trim()) ||
-                (lang === 'Greek' ? lemmaNorm.includes(qNormGreek) : lemmaNorm.includes(qNormHeb))
+                (lang.toLowerCase() === 'greek' ? lemmaNorm.includes(qNormGreek) : lemmaNorm.includes(qNormHeb))
               );
             })
             .map(r => r.strongs_id);
         } else if (letter) {
-          if (lang === 'Greek') {
-            const target = normalizeGreek(letter);
+          if (lang.toLowerCase() === 'greek') {
+            const target = normalizeGreek(letter).replace(/[^α-ω]/g, '');
             matchingIds = indexRows
-              .filter(r => normalizeGreek(r.lemma).replace(/^[^α-ω]+/, '').startsWith(target))
+              .filter(r => normalizeGreek(r.lemma || '').replace(/[^α-ω]/g, '').startsWith(target))
               .map(r => r.strongs_id);
           } else {
-            const target = stripHebrewPoints(letter);
+            const target = stripHebrewPoints(letter).replace(/[^\u05D0-\u05EA]/g, '');
             matchingIds = indexRows
-              .filter(r => stripHebrewPoints(r.lemma).replace(/^[^\u05D0-\u05EA]+/, '').startsWith(target))
+              .filter(r => stripHebrewPoints(r.lemma || '').replace(/[^\u05D0-\u05EA]/g, '').startsWith(target))
               .map(r => r.strongs_id);
           }
         } else {
@@ -741,7 +741,7 @@ export default {
       try {
         const sql = neon(env.DATABASE_URL);
 
-        if (lang === 'Hebrew') {
+        if (lang.toLowerCase() === 'hebrew') {
           await sql`
             UPDATE gloss_fanout
             SET english_gloss = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(english_gloss, '^(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
@@ -755,7 +755,7 @@ export default {
           await sql`
             UPDATE lexicon_roots
             SET core_meaning = TRIM(REGEXP_REPLACE(REGEXP_REPLACE(core_meaning, '\\m(X|ALT)\\s+', '', 'gi'), '[()]', '', 'g'))
-            WHERE language = 'Hebrew'
+            WHERE LOWER(language) = 'hebrew'
           `;
           return new Response(
             JSON.stringify({
