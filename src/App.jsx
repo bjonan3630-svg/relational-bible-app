@@ -83,20 +83,38 @@ export default function App() {
   const [concordanceData, setConcordanceData] = useState(null);
   const [concordancePage, setConcordancePage] = useState(1);
   const [loadingConcordance, setLoadingConcordance] = useState(false);
+  const [verseError, setVerseError] = useState('');
 
   useEffect(() => {
     let active = true;
     setLoadingVerse(true);
+    setVerseError('');
+    setParallelData(null);
+    setSelectedWord(null);
+
     fetch(`/api/parallel?book=${bookCode}&chapter=${chapter}&verse=${verse}`)
-      .then(res => res.json())
+      .then(async res => {
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || 'Failed to load passage');
+        return json;
+      })
       .then(json => {
         if (active && json.verse) {
           setParallelData(json);
-          const firstRich = json.greekTokens?.find(t => t.gloss_fanout?.length > 0) || json.hebrewTokens?.find(t => t.gloss_fanout?.length > 0) || json.greekTokens?.[0] || null;
+          const firstRich =
+            json.greekTokens?.find(t => t.gloss_fanout?.length > 0) ||
+            json.hebrewTokens?.find(t => t.gloss_fanout?.length > 0) ||
+            json.greekTokens?.[0] ||
+            null;
           setSelectedWord(firstRich);
         }
       })
-      .finally(() => { if (active) setLoadingVerse(false); });
+      .catch(err => {
+        if (active) setVerseError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoadingVerse(false);
+      });
     return () => { active = false; };
   }, [bookCode, chapter, verse]);
 
@@ -226,6 +244,7 @@ export default function App() {
           </div>
 
           {loadingVerse && <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 13, color: '#8A6205' }}>Loading parallel English, Greek &amp; Hebrew texts...</div>}
+          {verseError && <div style={{ padding: 12, color: '#7A2E2E', fontFamily: 'sans-serif', fontSize: 13 }}>Error: {verseError}</div>}
 
           {parallelData?.verse && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginBottom: 22 }}>

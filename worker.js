@@ -189,15 +189,14 @@ export default {
 
       try {
         const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-
-        const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-          fetchFirstAvailable(['WEB', 'BSB', 'ESV', 'KJV'], book.id, chapter, verse),
-          fetchBollsRaw('KJV', book.id, chapter, verse),
-          book.test === 'OT'
-            ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC', 'ELB'], book.id, chapter, verse)
-            : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR', 'BYZ', 'WHNU'], book.id, chapter, verse),
-          fetchHebrewVerseAll66(book.id, chapter, verse)
-        ]);
+      const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
+        fetchFirstAvailable(['WEB', 'KJV'], book.id, chapter, verse),
+        fetchBollsRaw('KJV', book.id, chapter, verse),
+        book.test === 'OT'
+        ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, chapter, verse)
+        : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
+        fetchHebrewVerseAll66(book.id, chapter, verse)
+     ]);
 
         let englishText = cleanBiblicalText(rawWeb);
         if (!englishText) {
@@ -491,12 +490,26 @@ export default {
             })
             .map(r => r.strongs_id);
         } else if (letter) {
-          if (lang.toLowerCase() === 'greek') {
-            const target = normalizeGreek(letter).replace(/[^α-ω]/g, '');
-            matchingIds = indexRows
-              .filter(r => normalizeGreek(r.lemma || '').replace(/[^α-ω]/g, '').startsWith(target))
-              .map(r => r.strongs_id);
-          } else {
+          const GREEK_TRANSLIT_MAP = {
+  'α': ['a'], 'β': ['b'], 'γ': ['g'], 'δ': ['d'], 'ε': ['e'], 'ζ': ['z'],
+  'η': ['e', 'ē'], 'θ': ['th'], 'ι': ['i'], 'κ': ['k', 'c'], 'λ': ['l'],
+  'μ': ['m'], 'ν': ['n'], 'ξ': ['x'], 'ο': ['o'], 'π': ['p'], 'ρ': ['r', 'rh'],
+  'σ': ['s'], 'τ': ['t'], 'υ': ['u', 'y', 'h'], 'φ': ['ph', 'f'], 'χ': ['ch', 'kh'],
+  'ψ': ['ps'], 'ω': ['o', 'ō']
+};
+
+if (lang.toLowerCase() === 'greek') {
+  const target = normalizeGreek(letter).replace(/[^α-ω]/g, '');
+  const prefixes = GREEK_TRANSLIT_MAP[target] || [target];
+  matchingIds = indexRows
+    .filter(r => {
+      const cleanGrk = normalizeGreek(r.lemma || '').replace(/[^α-ω]/g, '');
+      if (cleanGrk) return cleanGrk.startsWith(target);
+      const cleanTr = (r.transliteration || '').toLowerCase().replace(/[^a-zēō]/g, '');
+      return prefixes.some(p => cleanTr.startsWith(p));
+    })
+    .map(r => r.strongs_id);
+} else {
             const target = stripHebrewPoints(letter).replace(/[^\u05D0-\u05EA]/g, '');
             matchingIds = indexRows
               .filter(r => stripHebrewPoints(r.lemma || '').replace(/[^\u05D0-\u05EA]/g, '').startsWith(target))
