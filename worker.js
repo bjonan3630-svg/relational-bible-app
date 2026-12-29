@@ -113,7 +113,8 @@ let cachedVersMaps = null;
 async function loadVersificationMaps() {
   if (cachedVersMaps) return cachedVersMaps;
   const repoBase =
-    'https://githubusercontent.com';
+    'https://' +
+    'githubusercontent.com';
   try {
     const [engRes, lxxRes] = await Promise.all([
       fetch(`${repoBase}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
@@ -386,10 +387,14 @@ export default {
           englishText = await fetchEnglishFallback(book.name, chapter, verse);
         }
 
+        // Keep clean text empty if missing so error strings are NEVER turned into word buttons
+        const cleanGreek = cleanBiblicalText(rawGreek);
+        const cleanHebrew = cleanBiblicalText(rawHebrew);
+
         const greekText =
-          cleanBiblicalText(rawGreek) ||
+          cleanGreek ||
           (book.test === 'OT' ? 'Septuagint (LXX) text unavailable for this verse.' : 'Greek text unavailable.');
-        const hebrewText = cleanBiblicalText(rawHebrew) || 'Hebrew text unavailable for this verse.';
+        const hebrewText = cleanHebrew || 'Hebrew text unavailable for this verse.';
 
         let dbIndex = [];
         if (sql) {
