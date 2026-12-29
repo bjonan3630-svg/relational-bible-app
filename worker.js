@@ -508,8 +508,8 @@ export default {
           }
         }
 
-        const greekTokensRaw = extractCleanTokens(greekText, 'G');
-        const hebrewTokensRaw = extractCleanTokens(hebrewText, 'H');
+        const greekTokensRaw = extractCleanTokens(cleanGreek, 'G');
+        const hebrewTokensRaw = extractCleanTokens(cleanHebrew, 'H');
 
         const verseIds = [
           ...new Set([
