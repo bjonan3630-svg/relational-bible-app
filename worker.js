@@ -69,6 +69,9 @@ const BOOKS = [
   { id: 66, code: 'REV', name: 'Revelation', test: 'NT', chapters: 22 }
 ];
 
+// Maps internal app book codes to USFM 3-letter codes used by Copenhagen Alliance versification maps
+const USFM_CODE = { PROV: 'PRO' };
+
 const HEBREW_CONSTRUCT_MAP = {
   'אשת': 'H802',
   'מכרה': 'H4377',
@@ -104,6 +107,81 @@ function cleanBiblicalText(text) {
     .replace(/\s+([.,;·:?!])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// Open-source Copenhagen Alliance versification map loader (eng -> org Hebrew WLC & lxx Greek Septuagint)
+let cachedVersMaps = null;
+async function loadVersificationMaps() {
+  if (cachedVersMaps) return cachedVersMaps;
+  const base = 'https://' + 'raw.' + 'githubusercontent.com';
+  try {
+    const [engRes, lxxRes] = await Promise.all([
+      fetch(`${base}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
+      fetch(`${base}/lxx.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } })
+    ]);
+    const engData = engRes.ok ? await engRes.json() : null;
+    const lxxData = lxxRes.ok ? await lxxRes.json() : null;
+
+    // Invert lxx.json (which maps lxxRef -> orgRef) so we can look up orgRef -> lxxRef
+    const orgToLxx = {};
+    const lxxMapObj = lxxData?.mappedVerses || lxxData || {};
+    for (const [lxxRef, orgVal] of Object.entries(lxxMapObj)) {
+      const cleanOrg = String(Array.isArray(orgVal) ? orgVal[0] : orgVal).split('-')[0].trim();
+      if (cleanOrg && !orgToLxx[cleanOrg]) {
+        orgToLxx[cleanOrg] = lxxRef.split('-')[0].trim();
+      }
+    }
+
+    cachedVersMaps = {
+      engToOrg: engData?.mappedVerses || engData || {},
+      orgToLxx
+    };
+  } catch {
+    cachedVersMaps = { engToOrg: {}, orgToLxx: {} };
+  }
+  return cachedVersMaps;
+}
+
+function parseRefString(refStr, fallbackCh, fallbackVs) {
+  if (!refStr || typeof refStr !== 'string') return { ch: fallbackCh, vs: fallbackVs };
+  const clean = Array.isArray(refStr) ? refStr[0] : refStr;
+  const m = clean.match(/^[1-3A-Z]+\s+(\d+):(\d+)/i);
+  if (!m) return { ch: fallbackCh, vs: fallbackVs };
+  return { ch: parseInt(m[1], 10), vs: parseInt(m[2], 10) };
+}
+
+async function resolveVersificationFromTable(bookCode, chapter, verse) {
+  const usfm = USFM_CODE[bookCode] || bookCode;
+  const engKey = `${usfm} ${chapter}:${verse}`;
+  const maps = await loadVersificationMaps();
+
+  // 1. Resolve English -> Original Masoretic Hebrew (org)
+  const mappedOrgRaw = maps.engToOrg[engKey];
+  const orgRef = Array.isArray(mappedOrgRaw) ? mappedOrgRaw[0] : (mappedOrgRaw || engKey);
+  const cleanOrgKey = String(orgRef).split('-')[0].trim();
+  const heb = parseRefString(cleanOrgKey, chapter, verse);
+
+  // 2. Resolve Original Masoretic Hebrew (org) -> Septuagint Greek (lxx)
+  const mappedLxxRaw = maps.orgToLxx[cleanOrgKey] || maps.orgToLxx[engKey];
+  let lxx = parseRefString(mappedLxxRaw, heb.ch, heb.vs);
+
+  // Fallback for Psalms if GitHub mapping table was temporarily unreachable
+  if (!mappedOrgRaw && bookCode === 'PSA') {
+    const superscriptions = new Set([
+      3,4,5,6,7,8,9,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,34,35,36,37,38,39,40,41,42,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,92,98,100,101,102,103,108,109,110,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,138,139,140,141,142,143,144,145
+    ]);
+    const doubleHeader = new Set([51, 52, 54, 60]);
+    heb.vs = doubleHeader.has(chapter) ? verse + 2 : superscriptions.has(chapter) ? verse + 1 : verse;
+    lxx.ch = chapter >= 11 && chapter <= 146 && chapter !== 114 && chapter !== 115 ? chapter - 1 : chapter;
+    lxx.vs = heb.vs;
+  }
+
+  return {
+    hebCh: heb.ch,
+    hebVs: heb.vs,
+    lxxCh: lxx.ch,
+    lxxVs: lxx.vs
+  };
 }
 
 async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
@@ -179,7 +257,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader
+    // 1. Parallel 3-Column Verse Reader with Open-Source Versification Alignment
     if (url.pathname === '/api/parallel') {
       const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
       const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
@@ -189,14 +267,19 @@ export default {
 
       try {
         const sql = env.DATABASE_URL ? neon(env.DATABASE_URL) : null;
-      const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-        fetchFirstAvailable(['WEB', 'KJV'], book.id, chapter, verse),
-        fetchBollsRaw('KJV', book.id, chapter, verse),
-        book.test === 'OT'
-        ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, chapter, verse)
-        : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
-        fetchHebrewVerseAll66(book.id, chapter, verse)
-     ]);
+        const { hebCh, hebVs, lxxCh, lxxVs } =
+          book.test === 'OT'
+            ? await resolveVersificationFromTable(book.code, chapter, verse)
+            : { hebCh: chapter, hebVs: verse, lxxCh: chapter, lxxVs: verse };
+
+        const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
+          fetchFirstAvailable(['WEB', 'KJV'], book.id, chapter, verse),
+          fetchBollsRaw('KJV', book.id, chapter, verse),
+          book.test === 'OT'
+            ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, lxxCh, lxxVs)
+            : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
+          fetchHebrewVerseAll66(book.id, hebCh, hebVs)
+        ]);
 
         let englishText = cleanBiblicalText(rawWeb);
         if (!englishText) {
@@ -205,7 +288,7 @@ export default {
 
         const greekText =
           cleanBiblicalText(rawGreek) ||
-          (book.test === 'OT' ? 'Septuagint (LXX) chapter numbering differs for this verse.' : 'Greek text unavailable.');
+          (book.test === 'OT' ? 'Septuagint (LXX) text unavailable for this verse.' : 'Greek text unavailable.');
         const hebrewText = cleanBiblicalText(rawHebrew) || 'Hebrew text unavailable for this verse.';
 
         let dbIndex = [];
@@ -425,7 +508,8 @@ export default {
               testament: book.test,
               english_text: englishText,
               greek_text: greekText,
-              hebrew_text: hebrewText
+              hebrew_text: hebrewText,
+              mapped_ref: { hebrew: `${hebCh}:${hebVs}`, lxx: `${lxxCh}:${lxxVs}` }
             },
             englishTokens,
             greekTokens,
@@ -457,12 +541,13 @@ export default {
           });
         }
 
-          const idPrefix = lang.toLowerCase() === 'greek' ? 'G%' : 'H%';
-          const indexRows = await sql`
-           SELECT strongs_id, lemma, transliteration, core_meaning
-           FROM lexicon_roots
-           WHERE strongs_id LIKE ${idPrefix}
-           ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
+        let matchingIds = [];
+        const idPrefix = lang.toLowerCase() === 'greek' ? 'G%' : 'H%';
+        const indexRows = await sql`
+          SELECT strongs_id, lemma, transliteration, core_meaning
+          FROM lexicon_roots
+          WHERE strongs_id LIKE ${idPrefix}
+          ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
         `;
 
         if (q) {
@@ -491,25 +576,25 @@ export default {
             .map(r => r.strongs_id);
         } else if (letter) {
           const GREEK_TRANSLIT_MAP = {
-  'α': ['a'], 'β': ['b'], 'γ': ['g'], 'δ': ['d'], 'ε': ['e'], 'ζ': ['z'],
-  'η': ['e', 'ē'], 'θ': ['th'], 'ι': ['i'], 'κ': ['k', 'c'], 'λ': ['l'],
-  'μ': ['m'], 'ν': ['n'], 'ξ': ['x'], 'ο': ['o'], 'π': ['p'], 'ρ': ['r', 'rh'],
-  'σ': ['s'], 'τ': ['t'], 'υ': ['u', 'y', 'h'], 'φ': ['ph', 'f'], 'χ': ['ch', 'kh'],
-  'ψ': ['ps'], 'ω': ['o', 'ō']
-};
+            'α': ['a'], 'β': ['b'], 'γ': ['g'], 'δ': ['d'], 'ε': ['e'], 'ζ': ['z'],
+            'η': ['e', 'ē'], 'θ': ['th'], 'ι': ['i'], 'κ': ['k', 'c'], 'λ': ['l'],
+            'μ': ['m'], 'ν': ['n'], 'ξ': ['x'], 'ο': ['o'], 'π': ['p'], 'ρ': ['r', 'rh'],
+            'σ': ['s'], 'τ': ['t'], 'υ': ['u', 'y', 'h'], 'φ': ['ph', 'f'], 'χ': ['ch', 'kh'],
+            'ψ': ['ps'], 'ω': ['o', 'ō']
+          };
 
-if (lang.toLowerCase() === 'greek') {
-  const target = normalizeGreek(letter).replace(/[^α-ω]/g, '');
-  const prefixes = GREEK_TRANSLIT_MAP[target] || [target];
-  matchingIds = indexRows
-    .filter(r => {
-      const cleanGrk = normalizeGreek(r.lemma || '').replace(/[^α-ω]/g, '');
-      if (cleanGrk) return cleanGrk.startsWith(target);
-      const cleanTr = (r.transliteration || '').toLowerCase().replace(/[^a-zēō]/g, '');
-      return prefixes.some(p => cleanTr.startsWith(p));
-    })
-    .map(r => r.strongs_id);
-} else {
+          if (lang.toLowerCase() === 'greek') {
+            const target = normalizeGreek(letter).replace(/[^α-ω]/g, '');
+            const prefixes = GREEK_TRANSLIT_MAP[target] || [target];
+            matchingIds = indexRows
+              .filter(r => {
+                const cleanGrk = normalizeGreek(r.lemma || '').replace(/[^α-ω]/g, '');
+                if (cleanGrk) return cleanGrk.startsWith(target);
+                const cleanTr = (r.transliteration || '').toLowerCase().replace(/[^a-zēō]/g, '');
+                return prefixes.some(p => cleanTr.startsWith(p));
+              })
+              .map(r => r.strongs_id);
+          } else {
             const target = stripHebrewPoints(letter).replace(/[^\u05D0-\u05EA]/g, '');
             matchingIds = indexRows
               .filter(r => stripHebrewPoints(r.lemma || '').replace(/[^\u05D0-\u05EA]/g, '').startsWith(target))
@@ -632,7 +717,7 @@ if (lang.toLowerCase() === 'greek') {
               if (Array.isArray(v1Data)) rawResults = v1Data;
             }
           } catch {
-            // ignore and try v2 below
+            // ignore
           }
 
           if (rawResults.length === 0) {
@@ -688,12 +773,17 @@ if (lang.toLowerCase() === 'greek') {
               test: isHebrew ? 'OT' : 'NT'
             };
 
+            const { hebCh, hebVs, lxxCh, lxxVs } =
+              bookObj.test === 'OT'
+                ? await resolveVersificationFromTable(bookObj.code, ch, vs)
+                : { hebCh: ch, hebVs: vs, lxxCh: ch, lxxVs: vs };
+
             const [rawKjv, rawGreek, rawHebrew] = await Promise.all([
               fetchFirstAvailable(['KJV', 'BSB'], bId, ch, vs),
               bookObj.test === 'OT'
-                ? fetchFirstAvailable(['Rahlfs', 'LXX', 'GRC'], bId, ch, vs)
+                ? fetchFirstAvailable(['LXX', 'Rahlfs'], bId, lxxCh, lxxVs)
                 : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
-              fetchHebrewVerseAll66(bId, ch, vs)
+              fetchHebrewVerseAll66(bId, hebCh, hebVs)
             ]);
 
             return {
