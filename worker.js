@@ -81,6 +81,8 @@ const HEBREW_CONSTRUCT_MAP = {
 
 function normalizeGreek(str) {
   return (str || '')
+    .replace(/[ῥῤ]/g, 'ρ')
+    .replace(/[Ῥ]/g, 'Ρ')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/ς/g, 'σ')
@@ -456,12 +458,12 @@ export default {
           });
         }
 
-        let matchingIds = [];
-        const indexRows = await sql`
-          SELECT strongs_id, lemma, transliteration, core_meaning
-          FROM lexicon_roots
-          WHERE LOWER(language) = LOWER(${lang})
-          ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
+          const idPrefix = lang.toLowerCase() === 'greek' ? 'G%' : 'H%';
+          const indexRows = await sql`
+           SELECT strongs_id, lemma, transliteration, core_meaning
+           FROM lexicon_roots
+           WHERE strongs_id LIKE ${idPrefix}
+           ORDER BY LENGTH(strongs_id) ASC, strongs_id ASC
         `;
 
         if (q) {
