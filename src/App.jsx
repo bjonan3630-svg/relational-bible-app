@@ -117,7 +117,6 @@ export default function App() {
           setParallelData(json);
           const firstRich =
             json.greekTokens?.find(t => t.gloss_fanout?.length > 0) ||
-            json.hebrewTokens?.find(t => t.gloss_fanout?.length > 0) ||
             json.greekTokens?.[0] ||
             null;
           setSelectedWord(firstRich);
@@ -197,9 +196,8 @@ export default function App() {
       setIsUpgrading(false);
     }
   };
-
   const openWordConcordance = entry => { setConcordanceEntry(entry); setConcordanceData(null); setConcordancePage(1); setView('concordance'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-  const jumpToThreeColumnVerse = (bCode, ch, vs) => { setBookCode(bCode); setChapter(ch); setVerse(vs); setView('reader'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
+  const jumpToTwoColumnVerse = (bCode, ch, vs) => { setBookCode(bCode); setChapter(ch); setVerse(vs); setView('reader'); window.scrollTo({ top: 0, behavior: 'smooth' }); };
   const handlePageChange = newPage => { setCurrentPage(Math.max(1, Math.min(totalPages, newPage))); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   const currentBookObj = BOOKS.find(b => b.code === bookCode) || BOOKS[0];
@@ -242,7 +240,7 @@ export default function App() {
           <h1 style={{ margin: '2px 0 0 0', fontSize: 24, color: '#1E2D3D' }}>Relational Bible &amp; Lexical Dictionary</h1>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button onClick={() => setView('reader')} style={{ padding: '9px 16px', borderRadius: 6, border: '1px solid #C5A059', background: view === 'reader' ? '#1E2D3D' : '#FFF', color: view === 'reader' ? '#FFF' : '#1E2D3D', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'sans-serif', fontSize: 13 }}>3-Column Bible &amp; Semantic Web</button>
+          <button onClick={() => setView('reader')} style={{ padding: '9px 16px', borderRadius: 6, border: '1px solid #C5A059', background: view === 'reader' ? '#1E2D3D' : '#FFF', color: view === 'reader' ? '#FFF' : '#1E2D3D', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'sans-serif', fontSize: 13 }}>2-Column Bible &amp; Semantic Web</button>
           <button onClick={() => setView('lexicon')} style={{ padding: '9px 16px', borderRadius: 6, border: '1px solid #C5A059', background: view === 'lexicon' ? '#1E2D3D' : '#FFF', color: view === 'lexicon' ? '#FFF' : '#1E2D3D', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'sans-serif', fontSize: 13 }}>Alphabetical Bible Lexicon (α–ω / א–ת)</button>
           {concordanceEntry && (
             <button onClick={() => setView('concordance')} style={{ padding: '9px 16px', borderRadius: 6, border: '1px solid #1F6E6E', background: view === 'concordance' ? '#1F6E6E' : '#EEF5F5', color: view === 'concordance' ? '#FFF' : '#1F6E6E', fontWeight: 'bold', cursor: 'pointer', fontFamily: 'sans-serif', fontSize: 13 }}>66-Book Concordance: {concordanceEntry.lemma} ({concordanceEntry.strongs_id})</button>
@@ -260,17 +258,17 @@ export default function App() {
             <label style={{ fontSize: 13, fontFamily: 'sans-serif' }}>Ch: <input type="number" min={1} max={currentBookObj.chapters} value={chapter} onChange={e => setChapter(Math.max(1, Number(e.target.value)))} style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }} /></label>
             <label style={{ fontSize: 13, fontFamily: 'sans-serif' }}>Vs: <input type="number" min={1} max={176} value={verse} onChange={e => setVerse(Math.max(1, Number(e.target.value)))} style={{ width: 54, padding: '6px 8px', borderRadius: 5, border: '1px solid #C8BFA8' }} /></label>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginLeft: 'auto' }}>
-              {[{ label: 'Ephesians 2:8', b: 'EPH', c: 2, v: 8 }, { label: 'Romans 3:22', b: 'ROM', c: 3, v: 22 }, { label: 'Proverbs 1:7', b: 'PROV', c: 1, v: 7 }, { label: 'Genesis 2:2', b: 'GEN', c: 2, v: 2 }, { label: '1 Peter 1:1', b: '1PE', c: 1, v: 1 }].map(p => (
+              {[{ label: 'Ephesians 2:8', b: 'EPH', c: 2, v: 8 }, { label: 'Romans 3:22', b: 'ROM', c: 3, v: 22 }, { label: 'Psalms 46:10', b: 'PSA', c: 46, v: 10 }, { label: '1 Kings 5:11', b: '1KI', c: 5, v: 11 }, { label: '1 Peter 1:1', b: '1PE', c: 1, v: 1 }].map(p => (
                 <button key={p.label} onClick={() => { setBookCode(p.b); setChapter(p.c); setVerse(p.v); }} style={{ padding: '4px 10px', borderRadius: 14, border: '1px solid #C5A059', background: bookCode === p.b && chapter === p.c && verse === p.v ? '#FDF5DF' : '#FAF8F2', fontSize: 12, cursor: 'pointer', fontFamily: 'sans-serif' }}>{p.label}</button>
               ))}
             </div>
           </div>
 
-          {loadingVerse && <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 13, color: '#8A6205' }}>Loading parallel English, Greek &amp; Hebrew texts...</div>}
+          {loadingVerse && <div style={{ padding: 12, fontFamily: 'sans-serif', fontSize: 13, color: '#8A6205' }}>Loading parallel English &amp; Greek texts...</div>}
           {verseError && <div style={{ padding: 12, color: '#7A2E2E', fontFamily: 'sans-serif', fontSize: 13 }}>Error: {verseError}</div>}
 
           {parallelData?.verse && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginBottom: 22 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 16, marginBottom: 22 }}>
               <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #B8860B', borderRadius: 6, padding: 16 }}>
                 <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>
                   1. English (WEB) &bull; {parallelData.verse.source_refs?.english || `${parallelData.verse.book} ${parallelData.verse.chapter}:${parallelData.verse.verse}`}
@@ -292,18 +290,6 @@ export default function App() {
                     const active = selectedWord?.id === gt.id || selectedWord?.strongs_id === gt.strongs_id;
                     return <span key={gt.id} onClick={() => setSelectedWord(gt)} style={{ padding: '2px 7px', borderRadius: 4, cursor: 'pointer', background: active ? '#F5D36C' : '#F2F4F7', borderBottom: '2px solid #1E2D3D', fontWeight: active ? 'bold' : 'normal' }}>{gt.word}</span>;
                   }) : <span style={{ fontSize: 15, color: '#5C584F' }}>{parallelData.verse.greek_text}</span>}
-                </div>
-              </div>
-
-              <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #1F6E6E', borderRadius: 6, padding: 16 }}>
-                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>
-                  3. Hebrew ({parallelData.verse.testament === 'OT' ? 'Original WLC' : 'Hebrew NT'}) &bull; {parallelData.verse.source_refs?.hebrew || `${parallelData.verse.book} ${parallelData.verse.chapter}:${parallelData.verse.verse}`}
-              </div>
-                <div dir="rtl" style={{ fontSize: 23, lineHeight: 1.9, display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                  {parallelData.hebrewTokens?.length > 0 ? parallelData.hebrewTokens.map(ht => {
-                    const active = selectedWord?.id === ht.id || selectedWord?.strongs_id === ht.strongs_id;
-                    return <span key={ht.id} onClick={() => setSelectedWord(ht)} style={{ padding: '2px 7px', borderRadius: 4, cursor: 'pointer', background: active ? '#F5D36C' : '#EEF5F5', borderBottom: '2px solid #1F6E6E', fontWeight: active ? 'bold' : 'normal' }}>{ht.word}</span>;
-                  }) : <span style={{ fontSize: 15, color: '#5C584F', direction: 'ltr' }}>{parallelData.verse.hebrew_text}</span>}
                 </div>
               </div>
             </div>
@@ -506,7 +492,7 @@ export default function App() {
                   <div key={idx} style={{ background: '#FFF', border: '1px solid #D8CFC0', borderLeft: '4px solid #1F6E6E', borderRadius: 6, padding: 16 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                       <strong style={{ fontSize: 17, color: '#1E2D3D' }}>{v.reference}</strong>
-                      <button onClick={() => jumpToThreeColumnVerse(v.book_code, v.chapter, v.verse)} style={{ padding: '5px 12px', borderRadius: 4, border: '1px solid #1E2D3D', background: '#FAF8F2', color: '#1E2D3D', fontFamily: 'sans-serif', fontSize: 12, fontWeight: 'bold', cursor: 'pointer' }}>Inspect Verse in 3-Column Web &rarr;</button>
+                      <button onClick={() => jumpToTwoColumnVerse(v.book_code, v.chapter, v.verse)} style={{ padding: '5px 12px', borderRadius: 4, border: '1px solid #1E2D3D', background: '#FAF8F2', color: '#1E2D3D', fontFamily: 'sans-serif', fontSize: 12, fontWeight: 'bold', cursor: 'pointer' }}>Inspect Verse in 2-Column Web &rarr;</button>
                     </div>
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 12 }}>
                       <div style={{ background: '#FAF8F2', padding: 10, borderRadius: 4 }}>
