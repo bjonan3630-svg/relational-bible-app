@@ -111,7 +111,7 @@ function cleanBiblicalText(text) {
 let cachedVersMaps = null;
 async function loadVersificationMaps() {
   if (cachedVersMaps) return cachedVersMaps;
-  const host = 'https://' + 'raw.' + 'githubusercontent.com';
+  const host = 'https://githubusercontent.com';
   const path = '/Copenhagen-Alliance/versification-specification/master/versification-mappings/standard-mappings';
   try {
     const [engRes, lxxRes] = await Promise.all([
@@ -258,7 +258,7 @@ async function loadStepBibleEntries(lang) {
     ? 'TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt'
     : 'TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt';
 
-  const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+  const u = new URL('https://githubusercontent.com');
   u.pathname = `/STEPBible/STEPBible-Data/master/Lexicons/${fileName}`;
   const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
   if (!res.ok) throw new Error(`Failed to fetch STEPBible ${key} lexicon (${res.status})`);
@@ -325,10 +325,11 @@ async function loadStepBibleEntries(lang) {
 }
 
 async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
-  const url = `https://bolls.life{translation}/${bookId}/${chapter}/`;
+  const u = new URL('https://bolls.life');
+  u.pathname = `/get-text/${translation}/${bookId}/${chapter}/`;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch(url, {
+      const res = await fetch(u.toString(), {
         headers: { 'User-Agent': 'RelationalBibleApp/1.0', Accept: 'application/json' }
       });
       if (!res.ok) continue;
