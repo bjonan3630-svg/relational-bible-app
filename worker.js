@@ -108,11 +108,10 @@ function cleanBiblicalText(text) {
     .replace(/\s+/g, ' ')
     .trim();
 }
-
 let cachedVersMaps = null;
 async function loadVersificationMaps() {
   if (cachedVersMaps) return cachedVersMaps;
-  const host = 'https://' + 'githubusercontent.com';
+  const host = 'https://' + 'raw.' + 'githubusercontent.com';
   const path = '/Copenhagen-Alliance/versification-specification/master/versification-mappings/standard-mappings';
   try {
     const [engRes, lxxRes] = await Promise.all([
@@ -222,12 +221,7 @@ async function resolveVersificationFromTable(bookCode, chapter, verse) {
     }
   }
 
-  return {
-    hebCh: heb.ch,
-    hebVs: heb.vs,
-    lxxCh: lxx.ch,
-    lxxVs: lxx.vs
-  };
+  return { hebCh: heb.ch, hebVs: heb.vs, lxxCh: lxx.ch, lxxVs: lxx.vs };
 }
 
 async function ensureLexiconSchema(sql) {
@@ -264,7 +258,7 @@ async function loadStepBibleEntries(lang) {
     ? 'TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt'
     : 'TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt';
 
-  const u = new URL('https://' + 'githubusercontent.com');
+  const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
   u.pathname = `/STEPBible/STEPBible-Data/master/Lexicons/${fileName}`;
   const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
   if (!res.ok) throw new Error(`Failed to fetch STEPBible ${key} lexicon (${res.status})`);
@@ -331,17 +325,21 @@ async function loadStepBibleEntries(lang) {
 }
 
 async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
-  try {
-    const u = new URL('https://bolls.life');
-    u.pathname = '/get-text/' + translation + '/' + bookId + '/' + chapter + '/';
-    const res = await fetch(u.toString());
-    if (!res.ok) return '';
-    const arr = await res.json();
-    const found = Array.isArray(arr) ? arr.find(v => Number(v.verse) === Number(verseNum)) : null;
-    return found ? found.text : '';
-  } catch {
-    return '';
+  const url = `https://bolls.life{translation}/${bookId}/${chapter}/`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'RelationalBibleApp/1.0', Accept: 'application/json' }
+      });
+      if (!res.ok) continue;
+      const arr = await res.json();
+      const found = Array.isArray(arr) ? arr.find(v => Number(v.verse) === Number(verseNum)) : null;
+      if (found && found.text) return found.text;
+    } catch {
+      // retry once
+    }
   }
+  return '';
 }
 
 async function fetchFirstAvailable(codes, bId, ch, vs) {
@@ -355,11 +353,7 @@ async function fetchFirstAvailable(codes, bId, ch, vs) {
 let cachedHebrewNT = null;
 async function fetchHebrewVerseAll66(bookId, engCh, engVs, mappedCh = engCh, mappedVs = engVs) {
   if (bookId <= 39) {
-    let txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, mappedCh, mappedVs);
-    if (!txt && (mappedCh !== engCh || mappedVs !== engVs)) {
-      txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, engCh, engVs);
-    }
-    return txt;
+    return await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, mappedCh, mappedVs);
   }
 
   const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, engCh, engVs);
@@ -367,7 +361,7 @@ async function fetchHebrewVerseAll66(bookId, engCh, engVs, mappedCh = engCh, map
 
   try {
     if (!cachedHebrewNT) {
-      const u = new URL('https://' + 'githubusercontent.com');
+      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
       u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
       const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
       if (res.ok) cachedHebrewNT = await res.json();
@@ -401,12 +395,11 @@ async function fetchEnglishFallback(bookName, chapter, verseNum) {
     return '';
   }
 }
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader with Dual-Lookup Versification Alignment
+    // 1. Parallel 3-Column Verse Reader with Exact Source Reference Headers
     if (url.pathname === '/api/parallel') {
       const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
       const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
@@ -669,7 +662,11 @@ export default {
               english_text: englishText,
               greek_text: greekText,
               hebrew_text: hebrewText,
-              mapped_ref: { hebrew: `${hebCh}:${hebVs}`, lxx: `${lxxCh}:${lxxVs}` }
+              source_refs: {
+                english: `${book.name} ${chapter}:${verse}`,
+                greek: `${book.name} ${lxxCh}:${lxxVs}`,
+                hebrew: `${book.name} ${hebCh}:${hebVs}`
+              }
             },
             englishTokens,
             greekTokens,
@@ -684,7 +681,6 @@ export default {
         });
       }
     }
-
     // 2. Fast Paginated Greek & Hebrew Strong's Lexicon Browser (DB + Live STEPBible Fallback)
     if (url.pathname === '/api/lexicon') {
       const lang = url.searchParams.get('lang') || 'Greek';
@@ -848,7 +844,6 @@ export default {
         });
       }
     }
-
     // 3. Exact All-66-Books Strong's Concordance & Multi-Version Occurrence Finder
     if (url.pathname === '/api/occurrences') {
       const strongsId = (url.searchParams.get('strongs') || 'G4102').toUpperCase().trim();
