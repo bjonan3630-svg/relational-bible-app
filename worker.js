@@ -343,6 +343,16 @@ async function fetchBollsRaw(translation, bookId, chapter, verseNum) {
   return '';
 }
 
+async function fetchWithTimeout(resource, options = {}, timeoutMs = 4500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(resource, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function fetchFirstAvailable(codes, bId, ch, vs) {
   for (const code of codes) {
     const txt = await fetchBollsRaw(code, bId, ch, vs);
@@ -437,14 +447,16 @@ export default {
           (book.test === 'OT' ? 'Septuagint (LXX) text unavailable for this verse.' : 'Greek text unavailable.');
         const hebrewText = cleanHebrew || 'Hebrew text unavailable for this verse.';
 
-        let dbIndex = [];
-        if (sql) {
-          try {
-            dbIndex = await sql`SELECT strongs_id, language, lemma FROM lexicon_roots`;
-          } catch {
-            dbIndex = [];
-          }
+        let cachedDbIndex = null;
+        // Inside /api/parallel:
+           if (sql && !cachedDbIndex) {
+           try {
+           cachedDbIndex = await sql`SELECT strongs_id, language, lemma FROM lexicon_roots`;
+         } catch {
+           cachedDbIndex = [];
         }
+      }
+        const dbIndex = cachedDbIndex || [];
 
         const greekByExactLemma = new Map();
         const hebrewByExactLemma = new Map();

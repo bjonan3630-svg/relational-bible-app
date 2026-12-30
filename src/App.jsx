@@ -102,7 +102,13 @@ export default function App() {
 
     fetch(`/api/parallel?book=${bookCode}&chapter=${chapter}&verse=${verse}`)
       .then(async res => {
-        const json = await res.json();
+        const text = await res.text();
+        let json;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          throw new Error('Server took too long to respond — please click again to retry.');
+        }
         if (!res.ok) throw new Error(json.error || 'Failed to load passage');
         return json;
       })
