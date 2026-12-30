@@ -99,6 +99,7 @@ function cleanBiblicalText(text) {
   return (text || '')
     .replace(/<S>\d+<\/S>/gi, ' ')
     .replace(/<[^>]*>/g, ' ')
+    .replace(/\{[^}]*\}/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
     .replace(/\b[A-Z]{1,4}(?:-[A-Z0-9]{1,6})+\b/g, ' ')
     .replace(/\b(?:PREP|CONJ|PRT|ADV|INJ|HEB|ARAM|N-PRI|A-NUI)\b/g, ' ')
@@ -112,13 +113,12 @@ function cleanBiblicalText(text) {
 let cachedVersMaps = null;
 async function loadVersificationMaps() {
   if (cachedVersMaps) return cachedVersMaps;
-  const repoBase =
-    'https://' +
-    'githubusercontent.com';
+  const host = 'https://githubusercontent.com';
+  const path = '/Copenhagen-Alliance/versification-specification/master/versification-mappings/standard-mappings';
   try {
     const [engRes, lxxRes] = await Promise.all([
-      fetch(`${repoBase}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
-      fetch(`${repoBase}/lxx.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } })
+      fetch(`${host}${path}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
+      fetch(`${host}${path}/lxx.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } })
     ]);
     const engData = engRes.ok ? await engRes.json() : null;
     const lxxData = lxxRes.ok ? await lxxRes.json() : null;
@@ -150,20 +150,68 @@ function parseRefString(refStr, fallbackCh, fallbackVs) {
   return { ch: parseInt(m[1], 10), vs: parseInt(m[2], 10) };
 }
 
+// Built-in deterministic fallback for major OT versification shifts (English -> Hebrew WLC & Greek LXX)
+function applyBuiltinOtOffset(bookCode, chapter, verse) {
+  let ch = chapter;
+  let vs = verse;
+
+  if (bookCode === '1KI') {
+    // English 1 Kings 4:21-34 = Hebrew/LXX 1 Kings 5:1-14; English 5:1-18 = Hebrew/LXX 5:15-32
+    if (chapter === 4 && verse >= 21) {
+      ch = 5;
+      vs = verse - 20;
+    } else if (chapter === 5) {
+      ch = 5;
+      vs = verse + 14;
+    }
+  } else if (bookCode === 'GEN') {
+    if (chapter === 31 && verse === 55) { ch = 32; vs = 1; }
+    else if (chapter === 32) { vs = verse + 1; }
+  } else if (bookCode === 'EXO') {
+    if (chapter === 8 && verse >= 1 && verse <= 4) { ch = 7; vs = verse + 25; }
+    else if (chapter === 8 && verse >= 5) { vs = verse - 4; }
+    else if (chapter === 22 && verse === 1) { ch = 21; vs = 37; }
+    else if (chapter === 22 && verse >= 2) { vs = verse - 1; }
+  } else if (bookCode === 'NUM') {
+    if (chapter === 16 && verse >= 36) { ch = 17; vs = verse - 35; }
+    else if (chapter === 17) { vs = verse + 15; }
+    else if (chapter === 29 && verse === 40) { ch = 30; vs = 1; }
+    else if (chapter === 30) { vs = verse + 1; }
+  } else if (bookCode === '1SA') {
+    if (chapter === 20 && verse === 42) { /* same */ }
+    else if (chapter === 23 && verse === 29) { ch = 24; vs = 1; }
+    else if (chapter === 24) { vs = verse + 1; }
+  } else if (bookCode === 'ISA') {
+    if (chapter === 9 && verse === 1) { ch = 8; vs = 23; }
+    else if (chapter === 9 && verse >= 2) { vs = verse - 1; }
+  } else if (bookCode === 'JOL') {
+    if (chapter === 2 && verse >= 28) { ch = 3; vs = verse - 27; }
+    else if (chapter === 3) { ch = 4; }
+  } else if (bookCode === 'JON') {
+    if (chapter === 1 && verse === 17) { ch = 2; vs = 1; }
+    else if (chapter === 2) { vs = verse + 1; }
+  } else if (bookCode === 'MAL') {
+    if (chapter === 4) { ch = 3; vs = verse + 18; }
+  }
+
+  return { ch, vs };
+}
+
 async function resolveVersificationFromTable(bookCode, chapter, verse) {
   const usfm = USFM_CODE[bookCode] || bookCode;
   const engKey = `${usfm} ${chapter}:${verse}`;
   const maps = await loadVersificationMaps();
 
   const mappedOrgRaw = maps.engToOrg[engKey];
-  const orgRef = Array.isArray(mappedOrgRaw) ? mappedOrgRaw[0] : (mappedOrgRaw || engKey);
-  const cleanOrgKey = String(orgRef).split('-')[0].trim();
-  const heb = parseRefString(cleanOrgKey, chapter, verse);
+  const builtin = applyBuiltinOtOffset(bookCode, chapter, verse);
+
+  const orgRef = Array.isArray(mappedOrgRaw) ? mappedOrgRaw[0] : mappedOrgRaw;
+  const cleanOrgKey = orgRef ? String(orgRef).split('-')[0].trim() : `${usfm} ${builtin.ch}:${builtin.vs}`;
+  const heb = parseRefString(cleanOrgKey, builtin.ch, builtin.vs);
 
   const mappedLxxRaw = maps.orgToLxx[cleanOrgKey] || maps.orgToLxx[engKey];
   let lxx = parseRefString(mappedLxxRaw, heb.ch, heb.vs);
 
-  // Accurate deterministic Psalms alignment when external JSON isn't cached yet
   if (bookCode === 'PSA') {
     const superscriptions = new Set([
       3,4,5,6,7,8,9,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,34,35,36,37,38,39,40,41,42,44,45,46,47,48,49,50,53,55,56,57,58,59,61,62,63,64,65,66,67,68,69,70,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,92,98,100,101,102,103,108,109,110,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,138,139,140,141,142,143,144,145
