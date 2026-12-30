@@ -109,44 +109,6 @@ function cleanBiblicalText(text) {
     .trim();
 }
 
-let cachedHebrewNT = null;
-async function fetchHebrewVerseAll66(bookId, engCh, engVs, mappedCh = engCh, mappedVs = engVs) {
-  if (bookId <= 39) {
-    // 1. Try mapped Masoretic chapter/verse first (e.g. Psalms superscriptions, 1 Kings 5:25)
-    let txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, mappedCh, mappedVs);
-    // 2. If bolls.life indexes that book by English KJV versification (like 1 Kings 5:11), try (engCh, engVs)
-    if (!txt && (mappedCh !== engCh || mappedVs !== engVs)) {
-      txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, engCh, engVs);
-    }
-    return txt;
-  }
-
-  const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, engCh, engVs);
-  if (bollsHebNt) return bollsHebNt;
-
-  try {
-    if (!cachedHebrewNT) {
-      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
-      u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
-      const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
-      if (res.ok) cachedHebrewNT = await res.json();
-    }
-    const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
-    if (Array.isArray(booksArr)) {
-      const bookObj = booksArr.find(b => Number(b.id || b.book_number) === Number(bookId)) || booksArr[bookId - 40];
-      const chapObj = bookObj?.chapters?.find(c => Number(c.chapter) === Number(engCh)) || bookObj?.chapters?.[engCh - 1];
-      const versesArr = chapObj?.verses || chapObj;
-      if (Array.isArray(versesArr)) {
-        const vObj = versesArr.find(v => Number(v.verse) === Number(engVs)) || versesArr[engVs - 1];
-        return typeof vObj === 'string' ? vObj : (vObj?.text || '');
-      }
-    }
-  } catch {
-    // ignore fallback errors
-  }
-  return '';
-}
-
 function parseRefString(refStr, fallbackCh, fallbackVs) {
   if (!refStr || typeof refStr !== 'string') return { ch: fallbackCh, vs: fallbackVs };
   const clean = Array.isArray(refStr) ? refStr[0] : refStr;
