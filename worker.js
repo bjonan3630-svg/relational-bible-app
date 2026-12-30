@@ -109,37 +109,42 @@ function cleanBiblicalText(text) {
     .trim();
 }
 
-// 1. Fixed Copenhagen Alliance versification map loader (full GitHub repo paths + accurate fallback)
-let cachedVersMaps = null;
-async function loadVersificationMaps() {
-  if (cachedVersMaps) return cachedVersMaps;
-  const host = 'https://githubusercontent.com';
-  const path = '/Copenhagen-Alliance/versification-specification/master/versification-mappings/standard-mappings';
-  try {
-    const [engRes, lxxRes] = await Promise.all([
-      fetch(`${host}${path}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
-      fetch(`${host}${path}/lxx.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } })
-    ]);
-    const engData = engRes.ok ? await engRes.json() : null;
-    const lxxData = lxxRes.ok ? await lxxRes.json() : null;
+let cachedHebrewNT = null;
+async function fetchHebrewVerseAll66(bookId, engCh, engVs, mappedCh = engCh, mappedVs = engVs) {
+  if (bookId <= 39) {
+    // 1. Try mapped Masoretic chapter/verse first (e.g. Psalms superscriptions, 1 Kings 5:25)
+    let txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, mappedCh, mappedVs);
+    // 2. If bolls.life indexes that book by English KJV versification (like 1 Kings 5:11), try (engCh, engVs)
+    if (!txt && (mappedCh !== engCh || mappedVs !== engVs)) {
+      txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, engCh, engVs);
+    }
+    return txt;
+  }
 
-    const orgToLxx = {};
-    const lxxMapObj = lxxData?.mappedVerses || lxxData || {};
-    for (const [lxxRef, orgVal] of Object.entries(lxxMapObj)) {
-      const cleanOrg = String(Array.isArray(orgVal) ? orgVal[0] : orgVal).split('-')[0].trim();
-      if (cleanOrg && !orgToLxx[cleanOrg]) {
-        orgToLxx[cleanOrg] = lxxRef.split('-')[0].trim();
+  const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, engCh, engVs);
+  if (bollsHebNt) return bollsHebNt;
+
+  try {
+    if (!cachedHebrewNT) {
+      const u = new URL('https://' + 'raw.' + 'githubusercontent.com');
+      u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
+      const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
+      if (res.ok) cachedHebrewNT = await res.json();
+    }
+    const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
+    if (Array.isArray(booksArr)) {
+      const bookObj = booksArr.find(b => Number(b.id || b.book_number) === Number(bookId)) || booksArr[bookId - 40];
+      const chapObj = bookObj?.chapters?.find(c => Number(c.chapter) === Number(engCh)) || bookObj?.chapters?.[engCh - 1];
+      const versesArr = chapObj?.verses || chapObj;
+      if (Array.isArray(versesArr)) {
+        const vObj = versesArr.find(v => Number(v.verse) === Number(engVs)) || versesArr[engVs - 1];
+        return typeof vObj === 'string' ? vObj : (vObj?.text || '');
       }
     }
-
-    cachedVersMaps = {
-      engToOrg: engData?.mappedVerses || engData || {},
-      orgToLxx
-    };
   } catch {
-    cachedVersMaps = { engToOrg: {}, orgToLxx: {} };
+    // ignore fallback errors
   }
-  return cachedVersMaps;
+  return '';
 }
 
 function parseRefString(refStr, fallbackCh, fallbackVs) {
@@ -969,13 +974,14 @@ export default {
                 ? await resolveVersificationFromTable(bookObj.code, ch, vs)
                 : { hebCh: ch, hebVs: vs, lxxCh: ch, lxxVs: vs };
 
-            const [rawKjv, rawGreek, rawHebrew] = await Promise.all([
-              fetchFirstAvailable(['KJV', 'BSB'], bId, ch, vs),
-              bookObj.test === 'OT'
-                ? fetchFirstAvailable(['LXX', 'Rahlfs'], bId, lxxCh, lxxVs)
-                : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
-              fetchHebrewVerseAll66(bId, hebCh, hebVs)
-            ]);
+            const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
+          fetchFirstAvailable(['WEB', 'KJV'], book.id, chapter, verse),
+          fetchBollsRaw('KJV', book.id, chapter, verse),
+          book.test === 'OT'
+            ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, lxxCh, lxxVs)
+            : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
+          fetchHebrewVerseAll66(book.id, chapter, verse, hebCh, hebVs)
+        ]);
 
             return {
               book_id: bId,
