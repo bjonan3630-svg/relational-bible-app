@@ -266,7 +266,9 @@ export default function App() {
           {parallelData?.verse && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginBottom: 22 }}>
               <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #B8860B', borderRadius: 6, padding: 16 }}>
-                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>1. English (WEB) &bull; Tap a Word</div>
+                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#8A6205', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>
+                  1. English (WEB) &bull; {parallelData.verse.source_refs?.english || `${parallelData.verse.book} ${parallelData.verse.chapter}:${parallelData.verse.verse}`}
+                </div>
                 <div style={{ fontSize: 18, lineHeight: 1.8, display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                   {parallelData.englishTokens?.map(et => {
                     const active = et.linkedToken && selectedWord?.strongs_id === et.linkedToken.strongs_id;
@@ -276,7 +278,9 @@ export default function App() {
               </div>
 
               <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #1E2D3D', borderRadius: 6, padding: 16 }}>
-                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1E2D3D', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>2. Greek ({parallelData.verse.testament === 'OT' ? 'Septuagint LXX' : 'Koine NT'}) &bull; Tap a Word</div>
+                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1E2D3D', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>
+                  2. Greek ({parallelData.verse.testament === 'OT' ? 'Septuagint LXX' : 'Koine NT'}) &bull; {parallelData.verse.source_refs?.greek || `${parallelData.verse.book} ${parallelData.verse.chapter}:${parallelData.verse.verse}`}
+                </div>
                 <div style={{ fontSize: 20, lineHeight: 1.85, display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                   {parallelData.greekTokens?.length > 0 ? parallelData.greekTokens.map(gt => {
                     const active = selectedWord?.id === gt.id || selectedWord?.strongs_id === gt.strongs_id;
@@ -286,7 +290,9 @@ export default function App() {
               </div>
 
               <div style={{ background: '#FFF', border: '1px solid #D8CFC0', borderTop: '4px solid #1F6E6E', borderRadius: 6, padding: 16 }}>
-                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>3. Hebrew ({parallelData.verse.testament === 'OT' ? 'Original WLC' : 'Hebrew NT'}) &bull; Tap a Word</div>
+                <div style={{ fontSize: 11, fontFamily: 'sans-serif', fontWeight: 'bold', color: '#1F6E6E', letterSpacing: 1, textTransform: 'uppercase', marginBottom: 8 }}>
+                  3. Hebrew ({parallelData.verse.testament === 'OT' ? 'Original WLC' : 'Hebrew NT'}) &bull; {parallelData.verse.source_refs?.hebrew || `${parallelData.verse.book} ${parallelData.verse.chapter}:${parallelData.verse.verse}`}
+              </div>
                 <div dir="rtl" style={{ fontSize: 23, lineHeight: 1.9, display: 'flex', flexWrap: 'wrap', gap: 7 }}>
                   {parallelData.hebrewTokens?.length > 0 ? parallelData.hebrewTokens.map(ht => {
                     const active = selectedWord?.id === ht.id || selectedWord?.strongs_id === ht.strongs_id;
