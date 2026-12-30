@@ -91,10 +91,11 @@ function cleanBiblicalText(text) {
     .replace(/<[^>]*>/g, ' ')
     .replace(/\{[^}]*\}/g, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/[`´ʹ͵΄`´᾿῾]/g, '')
     .replace(/\b[A-Z]{1,4}(?:-[A-Z0-9]{1,6})+\b/g, ' ')
     .replace(/\b(?:PREP|CONJ|PRT|ADV|INJ|HEB|ARAM|N-PRI|A-NUI)\b/g, ' ')
     .replace(/\d+/g, ' ')
-    .replace(/\s+([.,;·:?!])/g, '$1')
+    .replace(/\s+([.,;·:?!’'])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -437,42 +438,71 @@ export default {
 
         if (!cachedGreekLemmaMap) {
           const map = new Map();
+          let rows = [];
           if (sql) {
             try {
-              const dbIndex = await sql`SELECT strongs_id, lemma FROM lexicon_roots WHERE strongs_id LIKE 'G%'`;
-              for (const r of dbIndex) {
-                const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
-                if (norm && !map.has(norm)) map.set(norm, r.strongs_id);
-              }
+              rows = await sql`SELECT strongs_id, lemma FROM lexicon_roots WHERE strongs_id LIKE 'G%'`;
             } catch {
-              // ignore if table not seeded yet
+              rows = [];
             }
+          }
+          // Fall back to STEPBible Greek entries in memory if DB hasn't been synced yet
+          if (rows.length === 0) {
+            try {
+              rows = await loadStepBibleEntries('Greek');
+            } catch {
+              rows = [];
+            }
+          }
+          for (const r of rows) {
+            const norm = normalizeGreek(r.lemma).replace(/[^α-ω]/g, '');
+            if (norm && !map.has(norm)) map.set(norm, r.strongs_id);
           }
           if (map.size > 0) cachedGreekLemmaMap = map;
         }
         const greekByExactLemma = cachedGreekLemmaMap || new Map();
 
+        const ELISION_MAP = {
+          κατ: 'G2596', καθ: 'G2596', αλλ: 'G235', μετ: 'G3326', μεθ: 'G3326',
+          παρ: 'G3844', επ: 'G1909', εφ: 'G1909', υπ: 'G5259', υφ: 'G5259',
+          απ: 'G575', αφ: 'G575', δι: 'G1223', αντ: 'G473', ανθ: 'G473',
+          ουδ: 'G3761', μηδ: 'G3366', τουτ: 'G3778', ταυτ: 'G3778'
+        };
+
         const lemmatizeGreekId = cleanW => {
           const norm = normalizeGreek(cleanW).replace(/[^α-ω]/g, '');
           if (!norm) return null;
           if (greekByExactLemma.has(norm)) return greekByExactLemma.get(norm);
+          if (ELISION_MAP[norm]) return ELISION_MAP[norm];
 
           if (norm.startsWith('σεσωσμ') || norm.startsWith('σωζ')) return 'G4982';
           if (norm.startsWith('πιστευ')) return 'G4100';
           if (norm.startsWith('αγαπ')) return 'G25';
+          if (norm.startsWith('ποιουντ') || norm.startsWith('ποιε')) return 'G4160';
 
+          // Contracted -έω / -άω / -όω participles (e.g. ποιουντες -> ποιεω)
+          if (/(ουντεσ|ουντων|ουσι|ουντα|ων|οντεσ|οντων|οντα)$/.test(norm)) {
+            const stem = norm.replace(/(ουντεσ|ουντων|ουσι|ουντα|ων|οντεσ|οντων|οντα)$/, '');
+            for (const end of ['εω', 'αω', 'οω', 'ω']) {
+              if (greekByExactLemma.has(stem + end)) return greekByExactLemma.get(stem + end);
+            }
+          }
+
+          // 3rd declension stems (-ματος, -εως, -ητος, -ιτος)
           if (/(ματοσ|ματι|ματα|ματων|μασιν)$/.test(norm)) {
             const stem = norm.replace(/(ματοσ|ματι|ματα|ματων|μασιν)$/, 'μα');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
-          if (/(εωσ|ει|ιν)$/.test(norm)) {
-            const stem = norm.replace(/(εωσ|ει|ιν)$/, 'ισ');
+          if (/(εωσ|ει|ιν|εισ)$/.test(norm)) {
+            const stem = norm.replace(/(εωσ|ει|ιν|εισ)$/, 'ισ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
-          if (/(ιτοσ|ιτι|ιτα)$/.test(norm)) {
-            const stem = norm.replace(/(ιτοσ|ιτι|ιτα)$/, 'ισ');
+          if (/(ητοσ|ητι|ητα|ιτοσ|ιτι|ιτα)$/.test(norm)) {
+            const stem = norm.replace(/(ητοσ|ητι|ητα|ιτοσ|ιτι|ιτα)$/, 'ησ');
             if (greekByExactLemma.has(stem)) return greekByExactLemma.get(stem);
           }
+
+          // 1st & 2nd declension endings (covers οφθαλμοδουλιαν -> οφθαλμοδουλια, etc.)
           const declensionRules = [
             { strip: /(ου|ω|ον|οι|ων|οισ|ουσ)$/, add: ['οσ', 'ον'] },
             { strip: /(ησ|η|ην|αι|ων|αισ|ασ)$/, add: ['η', 'α'] },
@@ -481,7 +511,7 @@ export default {
           for (const rule of declensionRules) {
             if (rule.strip.test(norm)) {
               const base = norm.replace(rule.strip, '');
-              if (base.length >= 1) {
+              if (base.length >= 2) {
                 for (const ending of rule.add) {
                   if (greekByExactLemma.has(base + ending)) return greekByExactLemma.get(base + ending);
                 }
@@ -491,14 +521,16 @@ export default {
           return null;
         };
 
-        const greekTokensRaw = (cleanGreek ? cleanGreek.split(/\s+/).filter(Boolean) : []).map(rawW => {
-          const cleanW = rawW.replace(/[.,;·:?!()«»"']/g, '');
-          return {
-            word: rawW,
-            cleanWord: cleanW,
-            strongsId: cleanW ? lemmatizeGreekId(cleanW) : null
-          };
-        });
+        const greekTokensRaw = (cleanGreek ? cleanGreek.split(/\s+/).filter(Boolean) : [])
+          .map(rawW => {
+            const cleanW = rawW.replace(/[.,;·:?!()«»"'’']/g, '');
+            return {
+              word: rawW,
+              cleanWord: cleanW,
+              strongsId: cleanW ? lemmatizeGreekId(cleanW) : null
+            };
+          })
+          .filter(t => t.cleanWord.length > 0);
 
         const kjvTagged = [];
         if (rawKjvStrongs) {
@@ -542,9 +574,25 @@ export default {
           }
         }
 
+        // Fill any missing roots from STEPBible in memory so G-UNLINKED never appears when Strong's ID is known
+        if (verseIds.some(id => !rootsById.has(id))) {
+          try {
+            const stepGreek = await loadStepBibleEntries('Greek');
+            for (const item of stepGreek) {
+              if (verseIds.includes(item.strongs_id) && !rootsById.has(item.strongs_id)) {
+                rootsById.set(item.strongs_id, item);
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+
         const buildVerifiedToken = (tok, idx) => {
           const root = tok.strongsId ? rootsById.get(tok.strongsId) : null;
-          let glosses = root ? [...verseGlosses.filter(g => g.strongs_id === root.strongs_id)] : [];
+          let glosses = root
+            ? [...(root.gloss_fanout || verseGlosses.filter(g => g.strongs_id === root.strongs_id))]
+            : [];
 
           if (root) {
             const seenLower = new Set(glosses.map(g => g.english_gloss.toLowerCase().trim()));
@@ -599,12 +647,15 @@ export default {
                 : null)
             : null;
 
-          if (!matchedToken && cleanE.length >= 3) {
+          if (!matchedToken && cleanE.length >= 4) {
             matchedToken =
               greekTokens.find(
                 t =>
                   !t.strongs_id.endsWith('UNLINKED') &&
-                  t.gloss_fanout?.some(g => g.english_gloss.toLowerCase() === cleanE)
+                  t.gloss_fanout?.some(g => {
+                    const gl = g.english_gloss.toLowerCase();
+                    return gl === cleanE || gl.includes(cleanE) || cleanE.includes(gl);
+                  })
               ) || null;
           }
 
