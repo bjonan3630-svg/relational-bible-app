@@ -109,6 +109,38 @@ function cleanBiblicalText(text) {
     .trim();
 }
 
+let cachedVersMaps = null;
+async function loadVersificationMaps() {
+  if (cachedVersMaps) return cachedVersMaps;
+  const host = 'https://' + 'githubusercontent.com';
+  const path = '/Copenhagen-Alliance/versification-specification/master/versification-mappings/standard-mappings';
+  try {
+    const [engRes, lxxRes] = await Promise.all([
+      fetch(`${host}${path}/eng.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } }),
+      fetch(`${host}${path}/lxx.json`, { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } })
+    ]);
+    const engData = engRes.ok ? await engRes.json() : null;
+    const lxxData = lxxRes.ok ? await lxxRes.json() : null;
+
+    const orgToLxx = {};
+    const lxxMapObj = lxxData?.mappedVerses || lxxData || {};
+    for (const [lxxRef, orgVal] of Object.entries(lxxMapObj)) {
+      const cleanOrg = String(Array.isArray(orgVal) ? orgVal[0] : orgVal).split('-')[0].trim();
+      if (cleanOrg && !orgToLxx[cleanOrg]) {
+        orgToLxx[cleanOrg] = lxxRef.split('-')[0].trim();
+      }
+    }
+
+    cachedVersMaps = {
+      engToOrg: engData?.mappedVerses || engData || {},
+      orgToLxx
+    };
+  } catch {
+    cachedVersMaps = { engToOrg: {}, orgToLxx: {} };
+  }
+  return cachedVersMaps;
+}
+
 function parseRefString(refStr, fallbackCh, fallbackVs) {
   if (!refStr || typeof refStr !== 'string') return { ch: fallbackCh, vs: fallbackVs };
   const clean = Array.isArray(refStr) ? refStr[0] : refStr;
@@ -117,13 +149,11 @@ function parseRefString(refStr, fallbackCh, fallbackVs) {
   return { ch: parseInt(m[1], 10), vs: parseInt(m[2], 10) };
 }
 
-// Built-in deterministic fallback for major OT versification shifts (English -> Hebrew WLC & Greek LXX)
 function applyBuiltinOtOffset(bookCode, chapter, verse) {
   let ch = chapter;
   let vs = verse;
 
   if (bookCode === '1KI') {
-    // English 1 Kings 4:21-34 = Hebrew/LXX 1 Kings 5:1-14; English 5:1-18 = Hebrew/LXX 5:15-32
     if (chapter === 4 && verse >= 21) {
       ch = 5;
       vs = verse - 20;
@@ -145,8 +175,7 @@ function applyBuiltinOtOffset(bookCode, chapter, verse) {
     else if (chapter === 29 && verse === 40) { ch = 30; vs = 1; }
     else if (chapter === 30) { vs = verse + 1; }
   } else if (bookCode === '1SA') {
-    if (chapter === 20 && verse === 42) { /* same */ }
-    else if (chapter === 23 && verse === 29) { ch = 24; vs = 1; }
+    if (chapter === 23 && verse === 29) { ch = 24; vs = 1; }
     else if (chapter === 24) { vs = verse + 1; }
   } else if (bookCode === 'ISA') {
     if (chapter === 9 && verse === 1) { ch = 8; vs = 23; }
@@ -225,7 +254,6 @@ async function ensureLexiconSchema(sql) {
   `;
 }
 
-// 2. Shared STEPBible parser for both Greek (TBESG) and Hebrew (TBESH) + in-memory fallback
 let cachedStepLexicon = { Greek: null, Hebrew: null };
 async function loadStepBibleEntries(lang) {
   const isHebrew = lang.toLowerCase() === 'hebrew';
@@ -236,7 +264,7 @@ async function loadStepBibleEntries(lang) {
     ? 'TBESH - Translators Brief lexicon of Extended Strongs for Hebrew - STEPBible.org CC BY.txt'
     : 'TBESG - Translators Brief lexicon of Extended Strongs for Greek - STEPBible.org CC BY.txt';
 
-  const u = new URL('https://githubusercontent.com');
+  const u = new URL('https://' + 'githubusercontent.com');
   u.pathname = `/STEPBible/STEPBible-Data/master/Lexicons/${fileName}`;
   const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
   if (!res.ok) throw new Error(`Failed to fetch STEPBible ${key} lexicon (${res.status})`);
@@ -325,16 +353,21 @@ async function fetchFirstAvailable(codes, bId, ch, vs) {
 }
 
 let cachedHebrewNT = null;
-async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
+async function fetchHebrewVerseAll66(bookId, engCh, engVs, mappedCh = engCh, mappedVs = engVs) {
   if (bookId <= 39) {
-    return await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, chapter, verseNum);
+    let txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, mappedCh, mappedVs);
+    if (!txt && (mappedCh !== engCh || mappedVs !== engVs)) {
+      txt = await fetchFirstAvailable(['WLC', 'OSMHB', 'HAB'], bookId, engCh, engVs);
+    }
+    return txt;
   }
-  const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, chapter, verseNum);
+
+  const bollsHebNt = await fetchFirstAvailable(['DHNT', 'HNT', 'HDNT', 'HRV', 'HEB'], bookId, engCh, engVs);
   if (bollsHebNt) return bollsHebNt;
 
   try {
     if (!cachedHebrewNT) {
-      const u = new URL('https://githubusercontent.com');
+      const u = new URL('https://' + 'githubusercontent.com');
       u.pathname = '/scrollmapper/bible_databases/master/formats/json/Delitzsch.json';
       const res = await fetch(u.toString(), { headers: { 'User-Agent': 'RelationalBibleApp/1.0' } });
       if (res.ok) cachedHebrewNT = await res.json();
@@ -342,10 +375,10 @@ async function fetchHebrewVerseAll66(bookId, chapter, verseNum) {
     const booksArr = cachedHebrewNT?.books || (Array.isArray(cachedHebrewNT) ? cachedHebrewNT : null);
     if (Array.isArray(booksArr)) {
       const bookObj = booksArr.find(b => Number(b.id || b.book_number) === Number(bookId)) || booksArr[bookId - 40];
-      const chapObj = bookObj?.chapters?.find(c => Number(c.chapter) === Number(chapter)) || bookObj?.chapters?.[chapter - 1];
+      const chapObj = bookObj?.chapters?.find(c => Number(c.chapter) === Number(engCh)) || bookObj?.chapters?.[engCh - 1];
       const versesArr = chapObj?.verses || chapObj;
       if (Array.isArray(versesArr)) {
-        const vObj = versesArr.find(v => Number(v.verse) === Number(verseNum)) || versesArr[verseNum - 1];
+        const vObj = versesArr.find(v => Number(v.verse) === Number(engVs)) || versesArr[engVs - 1];
         return typeof vObj === 'string' ? vObj : (vObj?.text || '');
       }
     }
@@ -373,7 +406,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
 
-    // 1. Parallel 3-Column Verse Reader with Fixed Versification Alignment
+    // 1. Parallel 3-Column Verse Reader with Dual-Lookup Versification Alignment
     if (url.pathname === '/api/parallel') {
       const bookCode = (url.searchParams.get('book') || 'EPH').toUpperCase();
       const chapter = parseInt(url.searchParams.get('chapter') || '2', 10);
@@ -394,7 +427,7 @@ export default {
           book.test === 'OT'
             ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, lxxCh, lxxVs)
             : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
-          fetchHebrewVerseAll66(book.id, hebCh, hebVs)
+          fetchHebrewVerseAll66(book.id, chapter, verse, hebCh, hebVs)
         ]);
 
         let englishText = cleanBiblicalText(rawWeb);
@@ -402,7 +435,6 @@ export default {
           englishText = await fetchEnglishFallback(book.name, chapter, verse);
         }
 
-        // Keep clean text empty if missing so error strings are NEVER turned into word buttons
         const cleanGreek = cleanBiblicalText(rawGreek);
         const cleanHebrew = cleanBiblicalText(rawHebrew);
 
@@ -680,7 +712,6 @@ export default {
           }
         }
 
-        // If DB has 0 entries for this language, seamlessly serve from STEPBible dataset directly
         const useLiveFallback = indexRows.length === 0;
         const liveEntries = useLiveFallback ? await loadStepBibleEntries(lang) : [];
         const sourceRows = useLiveFallback ? liveEntries : indexRows;
@@ -936,14 +967,13 @@ export default {
                 ? await resolveVersificationFromTable(bookObj.code, ch, vs)
                 : { hebCh: ch, hebVs: vs, lxxCh: ch, lxxVs: vs };
 
-            const [rawWeb, rawKjvStrongs, rawGreek, rawHebrew] = await Promise.all([
-          fetchFirstAvailable(['WEB', 'KJV'], book.id, chapter, verse),
-          fetchBollsRaw('KJV', book.id, chapter, verse),
-          book.test === 'OT'
-            ? fetchFirstAvailable(['LXX', 'Rahlfs'], book.id, lxxCh, lxxVs)
-            : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], book.id, chapter, verse),
-          fetchHebrewVerseAll66(book.id, chapter, verse, hebCh, hebVs)
-        ]);
+            const [rawKjv, rawGreek, rawHebrew] = await Promise.all([
+              fetchFirstAvailable(['KJV', 'BSB'], bId, ch, vs),
+              bookObj.test === 'OT'
+                ? fetchFirstAvailable(['LXX', 'Rahlfs'], bId, lxxCh, lxxVs)
+                : fetchFirstAvailable(['TISCH', 'SBLGNT', 'TR'], bId, ch, vs),
+              fetchHebrewVerseAll66(bId, ch, vs, hebCh, hebVs)
+            ]);
 
             return {
               book_id: bId,
